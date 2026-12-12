@@ -104,7 +104,17 @@ func _mansion(gen: IslandGen, c: Vector2i) -> void:
 			if not edge: continue
 			if j == d - 1 and absi(i - w / 2) <= 0: continue   # the door
 			var at := Vector3(x0 + i + 0.5, y + MANSION_H * 0.5, z0 + j + 0.5)
-			_box(at, Vector3(1, MANSION_H, 1), front if j == d - 1 else (inner if j == 0 else wall), root)
+			var outside := front if j == d - 1 else wall
+			var corner := (i == 0 or i == w - 1) and (j == 0 or j == d - 1)
+			if corner:
+				_box(at, Vector3(1, MANSION_H, 1), outside, root)
+				continue
+			# Outer half in the outside wall, inner half in the hall's wall, so
+			# the back and sides look right now that the camera turns.
+			var n := Vector3(0, 0, 1) if j == d - 1 else (Vector3(0, 0, -1) if j == 0 else (Vector3(-1, 0, 0) if i == 0 else Vector3(1, 0, 0)))
+			var size := Vector3(1, MANSION_H, 1) - Vector3(absf(n.x), 0, absf(n.z)) * 0.5
+			_box(at + n * 0.25, size, outside, root)
+			_box(at - n * 0.25, size, inner, root)
 	# Lintel over the door.
 	_box(Vector3(c.x + 0.5, y + MANSION_H - 0.3, z0 + d - 0.5), Vector3(1, 0.6, 1), front, root, false)
 	# Inner wall splitting the hall, with a gap.

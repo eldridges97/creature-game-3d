@@ -98,8 +98,17 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 							var qy: int = cy + d.y
 							if qx < 0 or qy < 0 or qx >= s or qy >= s: continue
 							foam = maxf(foam, clampf((fw[qy * s + qx] - y - 0.4) / 1.2, 0.0, 1.0))
+					# Crest: water two steps away drops well below this point.
+					var crest := 0.0
+					if fw[c] > IslandGen.NO_WATER + 1.0:
+						for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
+							var qx2: int = cx + d.x
+							var qy2: int = cy + d.y
+							if qx2 < 0 or qy2 < 0 or qx2 >= s or qy2 >= s: continue
+							var o: float = fw[qy2 * s + qx2]
+							if o > IslandGen.NO_WATER + 1.0 and y - o > 1.0: crest = 1.0
 					verts.append(Vector3(cx * step, y, cy * step))
-					cols.append(Color(foam, 0, 0))
+					cols.append(Color(foam, crest, 0))
 				ids.append(map[c])
 			# Split along the flatter diagonal, so the crest of a fall runs
 			# smoothly instead of in a sawtooth.

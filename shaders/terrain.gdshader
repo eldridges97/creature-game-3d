@@ -75,10 +75,12 @@ void fragment() {
 	// Seasons on temperate grass and earth (layer ids from IslandGen.G).
 	float temp = texture(kind_map, (floor(p) + 0.5) / size).b;
 	bool green_layer = layer < 0.5 || abs(layer - 4.0) < 0.5 || abs(layer - 5.0) < 0.5 || abs(layer - 13.0) < 0.5 || abs(layer - 14.0) < 0.5 || abs(layer - 15.0) < 0.5;
+	// Transition days: a growing share of pixels already shows the next season.
+	float ss = mod(floor(season) + step(hash(floor(px / 2.0) + 11.0), fract(season)), 4.0);
 	if (green_layer) {
-		if (season < 0.5) col *= vec3(0.97, 1.05, 0.95);
-		else if (season > 1.5 && season < 2.5 && temp < 0.72 && col.g > col.r) col = mix(col, vec3(col.g * 1.0, col.g * 0.72, col.b * 0.45), 0.7);
-		else if (season > 2.5 && temp < 0.6) {
+		if (ss < 0.5) col *= vec3(0.97, 1.05, 0.95);
+		else if (ss > 1.5 && ss < 2.5 && temp < 0.72 && col.g > col.r) col = mix(col, vec3(col.g * 1.0, col.g * 0.72, col.b * 0.45), 0.7);
+		else if (ss > 2.5 && temp < 0.6) {
 			float lum = dot(col, vec3(0.3, 0.5, 0.2));
 			if (hash(floor(px / 2.0) + 3.0) < 0.9 - (temp - 0.3)) col = vec3(0.90, 0.94, 1.0) * (0.82 + 0.3 * lum);
 		}

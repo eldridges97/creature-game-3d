@@ -6,6 +6,14 @@ render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
 
 uniform sampler2D ground : filter_linear, repeat_disable;
 uniform float size = 320.0;
+// The old game's animated falls tiles: 4 frames of 16 px, 1.5 m a tile.
+uniform sampler2D falls_tex : source_color, filter_nearest, repeat_enable;
+uniform sampler2D falls_top : source_color, filter_nearest, repeat_enable;
+uniform sampler2D falls_bottom : source_color, filter_nearest, repeat_enable;
+vec4 tile4(sampler2D t, vec2 uv, float speed) {
+	float f = mod(floor(TIME * speed), 4.0);
+	return texture(t, vec2((fract(uv.x) + f) / 4.0, fract(uv.y)));
+}
 
 // Bilinear by hand: float textures aren't filtered on every GPU, which drew
 // the depth bands as 1 m squares.
@@ -21,6 +29,7 @@ float ground_h(vec2 w) {
 }
 varying vec3 wpos;
 varying float foam;
+varying float crest_v;
 global uniform float daylight;
 
 const vec3 RIVER[6] = vec3[](vec3(0.604,0.847,0.839), vec3(0.455,0.769,0.816), vec3(0.345,0.659,0.784),
@@ -39,7 +48,7 @@ float soft_noise(vec2 p) {
 	return vnoise(a) * 0.65 + vnoise(b) * 0.35;
 }
 
-void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; foam = COLOR.r; }
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; foam = COLOR.r; crest_v = COLOR.g; }
 
 void fragment() {
 	vec2 px = floor(wpos.xz * 16.0);
@@ -61,22 +70,19 @@ void fragment() {
 	float a = mix(0.7, 0.92, d);
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
 	float steep = 1.0 - smoothstep(0.55, 0.85, abs(fn.y));
-	// Falls: broad bands of water sliding down in 1/4 m columns, three
-	// calm tones and a few long light lines, no per-pixel noise.
+	// Falls: the old falls tile, rolling down the face; its top tile on the
+	// lip; churned bottom tile where it lands.
 	vec2 tang = normalize(vec2(-fn.z, fn.x) + vec2(1e-4));
-	float cid = floor(dot(wpos.xz, tang) * 8.0);
-	float flow = vnoise(vec2(cid * 0.45, floor(wpos.y * 16.0) / 16.0 * 0.45 + TIME * 1.6)) * 0.75
-		+ vnoise(vec2(cid * 1.3 + 4.0, wpos.y * 0.9 + TIME * 2.6)) * 0.25;
-	vec3 fall = flow < 0.4 ? vec3(0.30, 0.56, 0.78) : (flow < 0.68 ? vec3(0.45, 0.70, 0.88) : vec3(0.72, 0.89, 0.97));
-	if (flow > 0.84) fall = vec3(0.93, 0.99, 1.0);
-	col = mix(col, fall, step(0.5, steep));
-	a = mix(a, 0.92, step(0.5, steep));
-	// Foam where a fall lands: soft white rings drifting outward.
-	if (foam > 0.05 && steep < 0.5) {
-		float ring = fract(soft_noise(px / 10.0) * 2.0 - TIME * 0.6);
-		float f = foam * step(0.45, ring);
-		col = mix(col, vec3(0.92, 0.98, 1.0), step(0.3, f) * 0.85);
-		a = mix(a, 0.95, step(0.3, f));
+	vec2 fuv = vec2(floor(dot(wpos.xz, tang) * 16.0 / 1.5) / 16.0, floor(-wpos.y * 16.0 / 1.5) / 16.0);
+	if (steep > 0.5) {
+		vec4 ft = crest_v > 0.5 ? tile4(falls_top, fuv, 6.0) : tile4(falls_tex, fuv, 6.0);
+		col = ft.rgb;
+		a = 0.96;
+	}
+	if (foam > 0.25 && steep <= 0.5) {
+		vec4 fb = tile4(falls_bottom, floor(wpos.xz * 16.0 / 1.5) / 16.0, 4.0);
+		col = mix(col, fb.rgb, step(0.5, foam + (bay - 0.5) * 0.4));
+		a = mix(a, 0.95, step(0.5, foam));
 	}
 	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
 	ALBEDO = col * daylight;

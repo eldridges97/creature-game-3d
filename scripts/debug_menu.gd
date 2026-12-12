@@ -20,7 +20,7 @@ const LEAD_TEST_SETS := [
 	["X_SCISSOR", "MOONBLAST", "DRAIN_PUNCH", "FLIP_TURN"],
 ]
 const FIELD_MOVES := ["SURF", "FLY", "RIDE", "FLASH", "HEADBUTT", "DIG", "CUT"]
-const WEATHERS := ["natural", "clear", "rain", "snow", "fog"]
+const WEATHERS := ["natural", "clear", "rain", "storm", "snow", "blizzard", "sandstorm", "fog", "petals", "ashfall", "leaves"]
 
 var main: Node
 var root: Control
@@ -175,7 +175,7 @@ func _time(g: GridContainer) -> void:
 	_b(g, "Night", func(): _set_time(0.9))
 	_b(g, "+3 hours", func(): main.clock.time += 0.125; _say("+3 hours"))
 	_b(g, "+1 day", func(): main.clock.time += 1.0; _say("+1 day"))
-	_b(g, "Next season", func(): main.clock.time += 3.0; _say("Season: %d" % main.clock.season()))
+	_b(g, "Next season", func(): main.clock.time += WorldClock.SEASON_DAYS; _say("Season: %d" % main.clock.season()))
 	_b(g, "To dusk", func(): _set_time(0.72))
 	_b(g, "Weather: " + WEATHERS[weather_i], func():
 		weather_i = (weather_i + 1) % WEATHERS.size()
@@ -257,7 +257,8 @@ func _put(x: float, z: float) -> void:
 	if main.cave != null: main._leave_cave(false)
 	main.player.global_position = Vector3(x, main.gen.height_at(x, z) + 0.3, z)
 	main.player.velocity = Vector3.ZERO
-	main.camera.global_position = main.player.global_position + main.cam_off()
+	main.cam_focus = main.player.global_position
+	main.camera.global_position = main.cam_focus + main.cam_off()
 
 func _to_biome(b: String) -> void:
 	for n in 4000:
@@ -308,7 +309,8 @@ func _to_edge() -> void:
 	main.player.can_surf = true
 	main.player.surfing = true
 	main.player.global_position = Vector3(at.x, 0.0, at.z)
-	main.camera.global_position = main.player.global_position + main.cam_off()
+	main.cam_focus = main.player.global_position
+	main.camera.global_position = main.cam_focus + main.cam_off()
 	_say("At the edge: surf on to cross")
 
 func _set_time(f: float) -> void:

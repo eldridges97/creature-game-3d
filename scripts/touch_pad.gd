@@ -139,7 +139,7 @@ func _drag(i: int, p: Vector2) -> void:
 		var dx: float = p.x - swipe_last[i].x
 		swipe_last[i] = p
 		swipe_moved[i] = swipe_moved.get(i, 0.0) + absf(dx)
-		if swipe_moved[i] > 12.0: main.turn_camera(dx)
+		if swipe_moved[i] > 10.0: main.turn_camera(dx / get_viewport().get_visible_rect().size.x)
 		return
 	if not n in ["LeftStick", "DPad"]: return
 	var r := rect_of(n)
