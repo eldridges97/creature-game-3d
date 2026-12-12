@@ -10,6 +10,7 @@ var wait := 0.0
 var anim := 0.0
 var facing := 0      # 0 down 1 up 2 left 3 right
 var speed := 1.6
+var swims := false             # a water Pokémon, half under the surface
 var face_dir := Vector2(0, 1)   # last way walked, in the world
 static var cam_yaw := 0.0       # main keeps this in step with the camera
 

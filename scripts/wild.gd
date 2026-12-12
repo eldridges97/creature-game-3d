@@ -2,7 +2,8 @@ class_name Wild
 extends Node
 ## Wild Pokémon from the 2D build's route lists, by the ground they stand
 ## on: they appear out of sight around you, wander, and go when you move far
-## off. Walk into one to battle it.
+## off. Walk into one to battle it. Water Pokémon swim in the sea, lakes and
+## rivers, half under the surface; surf or wade into one to battle it.
 
 const MAX := 12
 const NEAR := 10.0
@@ -42,12 +43,13 @@ func _process(delta: float) -> void:
 		if mons.size() < MAX and repel <= 0.0 and not main.debug.flags.get("no_wild", false): _spawn(p)
 	for m in mons:
 		m.wait -= delta
-		if m.wait <= 0.0 and not m.step_to(m.target, delta, main.ground_y):
+		var floor_y: Callable = _swim_y if m.swims else main.ground_y
+		if m.wait <= 0.0 and not m.step_to(m.target, delta, floor_y):
 			m.wait = rng.randf_range(1.0, 4.0)
 			var t := m.position + Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4))
-			if _walkable(t.x, t.z): m.target = t
+			if (m.swims and _swimmable(t.x, t.z)) or (not m.swims and _walkable(t.x, t.z)): m.target = t
 		elif m.wait > 0.0:
-			m.step_to(m.position, delta, main.ground_y)
+			m.step_to(m.position, delta, floor_y)
 		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9 and not main.menu.is_open and not main.player.flying:
 			mons.erase(m)
 			main.battle.start(m.record, m)
@@ -60,16 +62,53 @@ func _walkable(x: float, z: float) -> bool:
 	if g.water_depth(x, z) > 0.2: return false
 	return absf(g.height_at(x + 0.5, z) - g.height_at(x - 0.5, z)) < 0.6 and absf(g.height_at(x, z + 0.5) - g.height_at(x, z - 0.5)) < 0.6
 
+## Deep enough water to swim in (sea, lake or river, never lava).
+func _swimmable(x: float, z: float) -> bool:
+	if main.cave != null: return false
+	if x < 1 or z < 1 or x > IslandGen.SIZE - 2 or z > IslandGen.SIZE - 2: return false
+	var k := int(z) * IslandGen.SIZE + int(x)
+	var wk: int = main.gen.water_kind[k]
+	return wk >= 1 and wk <= 3 and main.gen.water_depth(x, z) > 0.45
+
+## A swimmer sits half under the surface, bobbing.
+func _swim_y(x: float, z: float) -> float:
+	var g: IslandGen = main.gen
+	var t := Time.get_ticks_msec() / 1000.0
+	return g.height_at(x, z) + g.water_depth(x, z) - 0.5 + sin(t * 2.2 + x * 0.7 + z) * 0.05
+
+## Water route for a spot, as the 2D build's water areas.
+func _water_route(x: float, z: float) -> String:
+	var g: IslandGen = main.gen
+	var k := int(z) * IslandGen.SIZE + int(x)
+	var d := g.water_depth(x, z)
+	match g.water_kind[k]:
+		1:
+			if d > 8.0: return "trench1" if rng.randf() < 0.4 else "ocean1"
+			if d < 1.6: return "shallows1" if rng.randf() < 0.6 else "beach2_water"
+			if g.temp[k] > 0.45 and d < 3.5: return "kelp1"
+			return "sea1"
+		3: return "river1"
+	# Lakes: oasis pools in the dry, tarns up high, wooded lakes elsewhere.
+	if g.moist[k] < 0.35 and g.temp[k] > 0.55: return "oasis_pond1"
+	if g.heights[k] > IslandGen.LEVELS * IslandGen.LEVEL_H * 0.4: return "mountain1_water1"
+	return "wooded_lake_water1"
+
 func _spawn(p: Vector3) -> void:
 	for attempt in 6:
 		var a := rng.randf() * TAU
 		var r := rng.randf_range(NEAR, FAR)
 		var x := p.x + cos(a) * r
 		var z := p.z + sin(a) * r
-		if not _walkable(x, z): continue
-		if main.cave == null and main.gen.water_depth(x, z) > 0.05: continue
+		var swim := _swimmable(x, z)
+		# At most 5 swimmers, so coasts still have land Pokémon about.
+		if swim and mons.filter(func(m): return m.swims).size() >= 5: continue
+		if not swim:
+			if not _walkable(x, z): continue
+			if main.cave == null and main.gen.water_depth(x, z) > 0.05: continue
 		var route := ""
-		if main.cave != null:
+		if swim:
+			route = _water_route(x, z)
+		elif main.cave != null:
 			if absf(x - Cave.ORIGIN.x - Cave.W * 0.5) > Cave.W * 0.5 or absf(z - Cave.ORIGIN.z - Cave.H * 0.5) > Cave.H * 0.5: continue
 			if main.cave.blocked(x, z): continue
 			route = "cave_deep1" if z < Cave.ORIGIN.z + Cave.H * 0.4 else "cave_rock1"
@@ -88,14 +127,16 @@ func _spawn(p: Vector3) -> void:
 		pool = pool.filter(func(s): return PokemonData.texture(s) != null and not (night and s in SourceRouteData.DAY_POKEMON) and not (not night and s in SourceRouteData.NIGHT_POKEMON))
 		if pool.is_empty(): continue
 		var species: String = pool[rng.randi() % pool.size()]
-		var level := clampi(3 + int(main.ground_y(x, z) * 1.2) + rng.randi_range(-1, 3), 2, 40)
-		var legend: String = main.features.legend_for(x, z)
+		var level := clampi(3 + int(maxf(main.ground_y(x, z), 0.0) * 1.2) + rng.randi_range(-1, 3), 2, 40)
+		if swim: level = clampi(8 + int(minf(main.gen.water_depth(x, z), 12.0) * 2.0) + rng.randi_range(-2, 3), 4, 40)
+		var legend: String = "" if swim else main.features.legend_for(x, z)
 		if legend != "":
 			species = legend
 			level = Features.Rare.level(legend)
 		var m := MonActor.new()
 		root.add_child(m)
-		m.position = Vector3(x, main.ground_y(x, z), z)
+		m.swims = swim
+		m.position = Vector3(x, _swim_y(x, z) if swim else main.ground_y(x, z), z)
 		m.setup(BattleEngine.make_pokemon(species, level, rng))
 		mons.append(m)
 		return

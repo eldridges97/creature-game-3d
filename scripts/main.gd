@@ -1018,6 +1018,32 @@ func _shot_run() -> void:
 			Input.action_release("ui_down")
 			print("TEST walked out ", cave == null, " at ", player.global_position)
 			if cave != null: _leave_cave(true)
+		# Surf out to sea: water Pokémon swim up around you.
+		var swim_back := player.global_position
+		var sea_at := Vector3.INF
+		for r in range(20, 500, 6):
+			for a8 in 16:
+				var q := Vector2(gen.spawn) + Vector2.from_angle(TAU * a8 / 16.0) * r
+				if q.x < 2 or q.y < 2 or q.x > IslandGen.SIZE - 3 or q.y > IslandGen.SIZE - 3: continue
+				var qk := int(q.y) * IslandGen.SIZE + int(q.x)
+				if gen.water_kind[qk] == 1 and gen.water_depth(q.x, q.y) > 1.5 and gen.water_depth(q.x, q.y) < 5.0:
+					sea_at = Vector3(q.x, 0, q.y)
+					break
+			if sea_at != Vector3.INF: break
+		if sea_at != Vector3.INF:
+			for m in wild.mons: m.queue_free()
+			wild.mons.clear()
+			player.can_surf = true
+			player.surfing = true
+			player.global_position = Vector3(sea_at.x, 0.0, sea_at.z)
+			cam_focus = player.global_position
+			for f in 400: await get_tree().process_frame
+			var sw2 := wild.mons.filter(func(m): return m.swims)
+			get_viewport().get_texture().get_image().save_png(prefix + "_swim.png")
+			print("TEST swimmers ", sw2.size(), " of ", wild.mons.size(), " ", sw2.map(func(m): return m.record.species))
+			player.surfing = false
+			player.global_position = swim_back
+			cam_focus = swim_back
 		# Wild Pokémon around, then a battle: one attack and a ball.
 		for f in 200: await get_tree().process_frame
 		print("TEST wild ", wild.mons.size(), " ", wild.mons.map(func(m): return "%s L%d" % [m.record.species, m.record.level]))
