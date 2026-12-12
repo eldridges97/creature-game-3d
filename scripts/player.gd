@@ -12,6 +12,7 @@ var speed_mult := 1.0            # debug: fast walk
 var noclip := false              # debug: walk through walls (stays on the ground)
 var flying := false              # debug: fly over land and sea, 4 m up
 var facing := 0                  # 0 down 1 up 2 left 3 right
+var face_dir := Vector2(0, 1)
 var anim_time := 0.0
 var sprite: MeshInstance3D
 var mat: ShaderMaterial
@@ -50,6 +51,10 @@ func _physics_process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_S): dir.y += 1
 	if stick.length() > 0.15: dir = stick
 	dir = dir.limit_length(1.0)
+	# The stick is screen-relative: up walks away from the camera.
+	var cy := cos(MonActor.cam_yaw)
+	var sy := sin(MonActor.cam_yaw)
+	dir = Vector2(cy, -sy) * dir.x + Vector2(sy, cy) * dir.y
 	var running: bool = Input.is_physical_key_pressed(KEY_SHIFT) or pad_run or (Options.get_value("auto_run") and dir.length() > 0.1)
 	var speed := (RUN if running else SPEED) * speed_mult
 	if riding: speed *= 1.6
@@ -122,12 +127,16 @@ func _physics_process(delta: float) -> void:
 func _animate(dir: Vector2, running: bool, delta: float) -> void:
 	var moving := dir.length() > 0.1
 	if moving:
+		# facing stays a world direction (what's in front for actions); the
+		# sprite shows that direction as seen from the camera.
 		if absf(dir.x) > absf(dir.y): facing = 2 if dir.x < 0 else 3
 		else: facing = 1 if dir.y < 0 else 0
+		face_dir = dir
 		anim_time += delta * (1.6 if running else 1.0)
 	else:
 		anim_time = 0.0
 	var step := int(anim_time / 0.16) % 2 == 1
-	var frame := facing + (4 if step else 0)
+	var shown := MonActor.screen_facing(face_dir)
+	var frame := shown + (4 if step else 0)
 	mat.set_shader_parameter("frame", frame)
-	mat.set_shader_parameter("flip", 1.0 if step and facing < 2 and int(anim_time / 0.32) % 2 == 1 else 0.0)
+	mat.set_shader_parameter("flip", 1.0 if step and shown < 2 and int(anim_time / 0.32) % 2 == 1 else 0.0)

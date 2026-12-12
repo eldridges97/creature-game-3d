@@ -58,6 +58,7 @@ var fine_water := PackedFloat32Array()  # inland water surface or NO_WATER
 var fine_lava := PackedByteArray()      # 1 where that surface is lava
 var spawn := Vector2.ZERO
 var caves: Array[Vector2i] = []
+var cave_dirs: Array[Vector2i] = []      # each mouth faces this way (out of the cliff)
 var sites := {}                   # landmark name -> centre cell   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
 var river_count := 0
@@ -810,24 +811,34 @@ func _fine() -> void:
 				fine_heights[fk] = minf(fine_heights[fk], fine_water[fk] - 0.12)
 			fine_lava[fk] = 1 if water_kind[k] == 4 or water_kind[k1] == 4 or water_kind[k2] == 4 or water_kind[k3] == 4 else 0
 
-## Up to three cave mouths at the foot of tall cliffs (facing the camera),
-## on rocky, snowy or volcanic ground, far apart.
+## Up to three cave mouths at the foot of tall cliffs, facing any way, on
+## rocky, snowy or volcanic ground, far apart.
 func _caves() -> void:
 	caves.clear()
+	cave_dirs.clear()
+	var face := {}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 404
 	var picks: Array = []
 	for j in range(6, SIZE - 6, 2):
 		for i in range(6, SIZE - 6, 2):
 			var k := j * SIZE + i
-			if water_kind[k] != 0 or water_kind[k + SIZE] != 0: continue
+			if water_kind[k] != 0: continue
 			var g := ground_id[k]
 			if g in [G.SAND, G.SWAMP_MUD, G.SWAMP_GRASS, G.MUDFLAT, G.SALT]: continue
 			var h := heights[k]
-			if absf(heights[k + 1] - h) > 0.3 or absf(heights[k - 1] - h) > 0.3 or absf(heights[k + SIZE] - h) > 0.3: continue
 			var need := LEVEL_H * 0.9
-			if heights[k - 2 * SIZE] - h < need or heights[k - 2 * SIZE + 1] - h < need or heights[k - 2 * SIZE - 1] - h < need or heights[k - 3 * SIZE] - h < need: continue
-			picks.append(Vector2i(i, j))
+			# d points out of the cliff: open level ground that way and to
+			# the sides, a tall wall behind.
+			for d in [Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)]:
+				var dk: int = d.y * SIZE + d.x
+				var sk: int = d.x * SIZE + d.y
+				if water_kind[k + dk] != 0: continue
+				if absf(heights[k + sk] - h) > 0.3 or absf(heights[k - sk] - h) > 0.3 or absf(heights[k + dk] - h) > 0.3: continue
+				if heights[k - 2 * dk] - h < need or heights[k - 2 * dk + sk] - h < need or heights[k - 2 * dk - sk] - h < need or heights[k - 3 * dk] - h < need: continue
+				picks.append(Vector2i(i, j))
+				face[Vector2i(i, j)] = d
+				break
 	# Shuffle with this island's own rng (Array.shuffle() used the global one,
 	# so caves moved every time the island was built), rocky ground first.
 	for n in range(picks.size() - 1, 0, -1):
@@ -843,8 +854,17 @@ func _caves() -> void:
 		var ok := true
 		for c in caves:
 			if c.distance_to(p) < 70: ok = false
-		if ok: caves.append(p)
+		if ok:
+			caves.append(p)
+			cave_dirs.append(face[p])
 		if caves.size() >= 3: break
+
+## Cave n's mouth: [mouth spot against the wall, way in, door outside].
+func cave_spots(n: int) -> Array:
+	var c := Vector2(caves[n]) + Vector2(0.5, 0.5)
+	var d := Vector2(cave_dirs[n])
+	var y := heights[caves[n].y * SIZE + caves[n].x]
+	return [Vector3(c.x - d.x * 0.4, y, c.y - d.y * 0.4), Vector2(c.x - d.x * 0.2, c.y - d.y * 0.2), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
 
 func near_cave(i: int, j: int) -> bool:
 	for c in caves:

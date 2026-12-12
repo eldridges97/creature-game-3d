@@ -10,6 +10,18 @@ var wait := 0.0
 var anim := 0.0
 var facing := 0      # 0 down 1 up 2 left 3 right
 var speed := 1.6
+var face_dir := Vector2(0, 1)   # last way walked, in the world
+static var cam_yaw := 0.0       # main keeps this in step with the camera
+
+## Which sprite (0 down 1 up 2 left 3 right) shows a world direction from
+## where the camera is now.
+static func screen_facing(w: Vector2) -> int:
+	var c := cos(cam_yaw)
+	var s := sin(cam_yaw)
+	var sx := w.x * c - w.y * s
+	var sy := w.x * s + w.y * c
+	if absf(sx) > absf(sy): return 2 if sx < 0 else 3
+	return 1 if sy < 0 else 0
 
 func setup(r: Dictionary) -> void:
 	record = r
@@ -34,9 +46,9 @@ func step_to(goal: Vector3, delta: float, ground: Callable) -> bool:
 		var v := d.normalized() * minf(speed * delta, d.length())
 		position.x += v.x
 		position.z += v.y
-		if absf(d.x) > absf(d.y): facing = 2 if d.x < 0 else 3
-		else: facing = 1 if d.y < 0 else 0
+		face_dir = d
 		anim += delta
+	facing = screen_facing(face_dir)
 	position.y = ground.call(position.x, position.z)
 	var f: int = [4, 2, 0, 0][facing] + (int(anim / 0.2) % 2 if moving else 0)
 	mat.set_shader_parameter("frame", f)

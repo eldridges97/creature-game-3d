@@ -21,6 +21,8 @@ var main: Node
 var value := Vector2.ZERO          # movement, -1..1
 var run := false                   # X held
 var owners := {}                   # finger -> control name
+var swipe_last := {}
+var swipe_moved := {}
 var moves := {}                    # finger -> vector
 var held := {}                     # control name -> true
 var tex := {}
@@ -89,6 +91,11 @@ func _input(e: InputEvent) -> void:
 func _touch(i: int, p: Vector2, down: bool) -> void:
 	if not down:
 		if not owners.has(i): return
+		if owners[i] == "Swipe":
+			# A swipe lets go quietly, so a tap still reaches the minimap.
+			owners.erase(i)
+			swipe_last.erase(i)
+			return
 		var n: String = owners[i]
 		owners.erase(i)
 		moves.erase(i)
@@ -110,7 +117,12 @@ func _touch(i: int, p: Vector2, down: bool) -> void:
 		if r.grow(2.0 * k).has_point(p) and r.get_center().distance_squared_to(p) < best:
 			best = r.get_center().distance_squared_to(p)
 			pick = n
-	if pick == "": return
+	if pick == "":
+		# Open screen: may become a camera swipe once it moves.
+		owners[i] = "Swipe"
+		swipe_last[i] = p
+		swipe_moved[i] = 0.0
+		return
 	get_viewport().set_input_as_handled()
 	owners[i] = pick
 	if pick in ["LeftStick", "DPad"]:
@@ -121,7 +133,14 @@ func _touch(i: int, p: Vector2, down: bool) -> void:
 	_press(pick)
 
 func _drag(i: int, p: Vector2) -> void:
+	if not owners.has(i): return
 	var n: String = owners[i]
+	if n == "Swipe":
+		var dx: float = p.x - swipe_last[i].x
+		swipe_last[i] = p
+		swipe_moved[i] = swipe_moved.get(i, 0.0) + absf(dx)
+		if swipe_moved[i] > 12.0: main.turn_camera(dx)
+		return
 	if not n in ["LeftStick", "DPad"]: return
 	var r := rect_of(n)
 	var v := ((p - r.get_center()) / (r.size * 0.5)).limit_length()

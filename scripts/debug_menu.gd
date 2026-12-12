@@ -257,7 +257,7 @@ func _put(x: float, z: float) -> void:
 	if main.cave != null: main._leave_cave(false)
 	main.player.global_position = Vector3(x, main.gen.height_at(x, z) + 0.3, z)
 	main.player.velocity = Vector3.ZERO
-	main.camera.global_position = main.player.global_position + main.CAM_OFFSET * main.zoom
+	main.camera.global_position = main.player.global_position + main.cam_off()
 
 func _to_biome(b: String) -> void:
 	for n in 4000:
@@ -292,10 +292,11 @@ func _to_cave() -> void:
 		_say("No caves here")
 		return
 	var p: Vector3 = main.player.global_position
-	var best: Vector2i = main.gen.caves[0]
-	for c in main.gen.caves:
-		if Vector2(c).distance_to(Vector2(p.x, p.z)) < Vector2(best).distance_to(Vector2(p.x, p.z)): best = c
-	_put(best.x + 0.5, best.y + 2.5)
+	var best := 0
+	for n in main.gen.caves.size():
+		if Vector2(main.gen.caves[n]).distance_to(Vector2(p.x, p.z)) < Vector2(main.gen.caves[best]).distance_to(Vector2(p.x, p.z)): best = n
+	var at: Vector3 = main.gen.cave_spots(best)[2] + Vector3(main.gen.cave_dirs[best].x, 0, main.gen.cave_dirs[best].y) * 1.3
+	_put(at.x, at.z)
 	_say("At a cave mouth")
 
 func _to_edge() -> void:
@@ -307,7 +308,7 @@ func _to_edge() -> void:
 	main.player.can_surf = true
 	main.player.surfing = true
 	main.player.global_position = Vector3(at.x, 0.0, at.z)
-	main.camera.global_position = main.player.global_position + main.CAM_OFFSET * main.zoom
+	main.camera.global_position = main.player.global_position + main.cam_off()
 	_say("At the edge: surf on to cross")
 
 func _set_time(f: float) -> void:

@@ -4,6 +4,17 @@ extends Node3D
 
 const CAM_OFFSET := Vector3(0, 15.0, 13.0)
 const CAM_FOV := 38.0
+var cam_yaw := 0.0          # camera turned round the player (swipe), radians
+var cam_yaw_to := 0.0
+
+## The camera's offset from the player, turned and zoomed.
+func cam_off() -> Vector3:
+	return CAM_OFFSET.rotated(Vector3.UP, cam_yaw) * zoom
+
+## Swipe on open screen: turn the camera (never in caves, menus or battle).
+func turn_camera(dx: float) -> void:
+	if cave != null or menu.is_open or debug.is_open or battle.box.visible: return
+	cam_yaw_to -= dx * 0.008
 
 var gen: IslandGen
 var player: Player
@@ -73,6 +84,9 @@ var cave_door := Vector3.ZERO
 
 func _ready() -> void:
 	Engine.max_fps = 60  # phones ran at 120 and heated up
+	if OS.get_environment("PW3D_YAW") != "":
+		cam_yaw_to = deg_to_rad(float(OS.get_environment("PW3D_YAW")))
+		cam_yaw = cam_yaw_to
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	e.background_mode = Environment.BG_COLOR
@@ -422,7 +436,14 @@ func _process(delta: float) -> void:
 	sea_plane.position.y = tide
 	sea_mat.set_shader_parameter("tide", tide)
 	if camera != null and player != null:
-		var off := CAM_OFFSET * zoom
+		# Caves are built to be seen from the south: turn back while inside.
+		# A controller's right stick turns it too.
+		var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
+		if absf(rx) > 0.2 and cave == null and not menu.is_open and not battle.box.visible: cam_yaw_to -= rx * delta * 2.5
+		var want := 0.0 if cave != null else cam_yaw_to
+		cam_yaw = lerp_angle(cam_yaw, want, minf(1.0, delta * 12.0))
+		MonActor.cam_yaw = cam_yaw
+		var off := cam_off()
 		var target := player.global_position + off
 		camera.global_position = camera.global_position.lerp(target, minf(1.0, delta * 8.0))
 		camera.look_at(camera.global_position - off + Vector3(0, 0.6, 0))
@@ -548,10 +569,26 @@ func _build_world() -> void:
 	wild.reset(world_root)
 	party.changed()
 	# Cave mouths against the cliff foot.
-	var mouths: Array = []
-	for c in gen.caves: mouths.append(Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x], c.y + 0.1))
-	if not mouths.is_empty(): Flora._batch(world_root, "cave:cave_mouth1", mouths, RandomNumberGenerator.new())
-	print("Caves %d" % mouths.size())
+	# Each mouth is fixed to its wall, facing out (not turned to the camera).
+	var mouth_tex: Texture2D = load("res://assets/cave/cave_mouth1.png")
+	for n in gen.caves.size():
+		var q := QuadMesh.new()
+		q.size = Vector2(mouth_tex.get_width(), mouth_tex.get_height()) * Flora.PX
+		q.center_offset = Vector3(0, q.size.y * 0.5, 0)
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		var mm := StandardMaterial3D.new()
+		mm.albedo_texture = mouth_tex
+		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		mm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		mi.material_override = mm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var d: Vector2i = gen.cave_dirs[n]
+		mi.position = gen.cave_spots(n)[0]
+		mi.rotation.y = atan2(float(d.x), float(d.y))
+		world_root.add_child(mi)
+	print("Caves %d %s %s" % [gen.caves.size(), gen.caves, gen.cave_dirs])
 	save.replay()
 	var sp := gen.spawn
 	if OS.get_environment("PW3D_AT") != "":
@@ -562,7 +599,7 @@ func _build_world() -> void:
 		player.global_position = Vector3(a.x, maxf(gen.height_at(a.x, a.z), 0.0) + 0.3, a.z)
 	else:
 		player.global_position = Vector3(sp.x, gen.height_at(sp.x, sp.y) + 0.3, sp.y)
-		camera.global_position = player.global_position + CAM_OFFSET * zoom
+		camera.global_position = player.global_position + cam_off()
 	arrive = null
 	player.velocity = Vector3.ZERO
 
@@ -652,8 +689,8 @@ func _cave_check(delta: float) -> void:
 		return
 	if cave_cool > 0.0: return
 	for n in gen.caves.size():
-		var c: Vector2i = gen.caves[n]
-		if Vector2(p.x - c.x - 0.5, p.z - c.y - 0.3).length() < 0.6:
+		var w: Vector2 = gen.cave_spots(n)[1]
+		if Vector2(p.x - w.x, p.z - w.y).length() < 0.6:
 			_enter_cave(n)
 			return
 
@@ -662,12 +699,12 @@ func _enter_cave(n: int) -> void:
 	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
 	cave = Cave.new(seed_value * 7 + n, strip if strip in [3, 6] else 7)
 	add_child(cave.root)
-	cave_door = Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x] + 0.2, c.y + 1.2)
+	cave_door = gen.cave_spots(n)[2]
 	world_root.visible = false
 	sea_plane.visible = false
 	player.gen = null
 	player.global_position = cave.entry
-	camera.global_position = player.global_position + CAM_OFFSET * zoom
+	camera.global_position = player.global_position + cam_off()
 	clock.in_cave = true
 	cave_cool = 1.0
 	wild.reset(cave.root)
@@ -684,7 +721,7 @@ func _leave_cave(back: bool) -> void:
 	if back:
 		player.gen = gen
 		player.global_position = cave_door
-		camera.global_position = player.global_position + CAM_OFFSET * zoom
+		camera.global_position = player.global_position + cam_off()
 	cave_cool = 1.5
 
 ## Test hook: PW3D_SHOT=<prefix> saves screenshots after the island is built
@@ -725,6 +762,26 @@ func _shot_run() -> void:
 		for n in 2:
 			tch.call(7, mc, true); await get_tree().process_frame
 			tch.call(7, mc, false); await get_tree().process_frame
+		# Swipe on open screen turns the camera; then stick-up walks away from it.
+		var sw := Vector2(get_viewport().get_visible_rect().size.x * 0.5, 120)
+		tch.call(9, sw, true)
+		await get_tree().process_frame
+		for n in 12:
+			pad._drag(9, sw + Vector2(-16.0 * (n + 1), 0))
+			await get_tree().process_frame
+		tch.call(9, sw + Vector2(-192, 0), false)
+		for f in 40: await get_tree().process_frame
+		var from2 := player.global_position
+		var fwd := -Vector2(cam_off().x, cam_off().z).normalized()
+		player.stick = Vector2(0, -1)
+		pad.value = Vector2(0, -1)
+		for f in 30: await get_tree().physics_frame
+		pad.value = Vector2.ZERO
+		var moved2 := Vector2(player.global_position.x - from2.x, player.global_position.z - from2.z)
+		get_viewport().get_texture().get_image().save_png(prefix + "_turned.png")
+		print("TEST swipe yaw ", snappedf(rad_to_deg(cam_yaw), 1), " walk along view ", snappedf(moved2.normalized().dot(fwd), 0.01))
+		cam_yaw_to = 0.0
+		for f in 30: await get_tree().process_frame
 		# Sinking: walk into cliffs from many spots; the feet must stay on the drawn ground.
 		var worst := 0.0
 		var worst_at := Vector3.ZERO
@@ -783,7 +840,7 @@ func _shot_run() -> void:
 		print("TEST sites ", gen.sites, " region ", region_name(), " gen ", region_gen())
 		var shoot := func(name: String, at: Vector3):
 			player.global_position = at
-			camera.global_position = at + CAM_OFFSET * zoom
+			camera.global_position = at + cam_off()
 			for f in 30: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_" + name + ".png")
 		if gen.sites.has("mansion"):
@@ -895,7 +952,7 @@ func _shot_run() -> void:
 				survival.houses.place("ROOF", house_at + Vector3(dx, 0, dz))
 		survival.houses.place("BED", house_at + Vector3(-1, 0, -1))
 		print("TEST house cells ", survival.houses.cells.size())
-		camera.global_position = player.global_position + CAM_OFFSET
+		camera.global_position = player.global_position + cam_off()
 		for f in 10: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_house.png")
 		var legends := 0
@@ -922,19 +979,18 @@ func _shot_run() -> void:
 			for f in 6: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_menu%d.png" % t)
 		menu.toggle()
-		camera.global_position = player.global_position + CAM_OFFSET
+		camera.global_position = player.global_position + cam_off()
 		for f in 20: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_craft.png")
 		if not gen.caves.is_empty():
-			var c: Vector2i = gen.caves[0]
-			player.global_position = Vector3(c.x + 0.5, gen.heights[c.y * IslandGen.SIZE + c.x] + 0.2, c.y + 1.5)
-			camera.global_position = player.global_position + CAM_OFFSET
+			player.global_position = gen.cave_spots(0)[2] + Vector3(gen.cave_dirs[0].x, 0, gen.cave_dirs[0].y) * 0.4
+			camera.global_position = player.global_position + cam_off()
 			for f in 20: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_mouth.png")
 			_enter_cave(0)
 			for f in 40: await get_tree().process_frame
 			player.global_position += Vector3(0, 0, -5)
-			camera.global_position = player.global_position + CAM_OFFSET
+			camera.global_position = player.global_position + cam_off()
 			for f in 20: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_cave.png")
 			print("TEST cave y ", player.global_position)
@@ -954,7 +1010,7 @@ func _shot_run() -> void:
 		if not wild.mons.is_empty():
 			var m: MonActor = wild.mons[0]
 			player.global_position = m.position + Vector3(0, 0.2, 3)
-			camera.global_position = player.global_position + CAM_OFFSET
+			camera.global_position = player.global_position + cam_off()
 			for f in 15: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_wild.png")
 			wild.mons.erase(m)
@@ -981,7 +1037,7 @@ func _shot_run() -> void:
 				best = d
 				at = Vector2(i, j)
 	player.global_position = Vector3(at.x, gen.height_at(at.x, at.y + 3) + 0.2, at.y + 3)
-	camera.global_position = player.global_position + CAM_OFFSET
+	camera.global_position = player.global_position + cam_off()
 	# Walk up against the wall, so the shot shows the sprite at its foot.
 	pad.value = Vector2(0, -1)
 	for f in 50: await get_tree().physics_frame
@@ -1004,7 +1060,7 @@ func _shot_run() -> void:
 				break
 	if fall.x >= 0:
 		player.global_position = Vector3(fall.x + 3, gen.height_at(fall.x + 3, fall.y + 4) + 0.2, fall.y + 4)
-		camera.global_position = player.global_position + CAM_OFFSET
+		camera.global_position = player.global_position + cam_off()
 		for f in 30: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_river.png")
 	player.process_mode = Node.PROCESS_MODE_DISABLED
