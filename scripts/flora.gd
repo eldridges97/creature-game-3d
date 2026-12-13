@@ -45,6 +45,8 @@ const SEASONAL := ["tree_large1_oak1", "tree_large1_oak2", "tree_oak1", "tree_la
 	"tree_large1_maple1", "maple_tree1", "bush2_color", "tall_tuft", "stump_mossy1", "swamp_tree10", "swamp_willowtree1"]
 const MUSHROOM_GROVE := [["mushroom_giant1", 0.02, true], ["mushroom_cluster1", 0.04, false], ["mushroom_redcap1", 0.05, false],
 	["grass_mushroom1", 0.05, false], ["stump_mossy1", 0.006, true]]
+const FAIRY_FOREST := [["mushroom_giant1", 0.012, true], ["bush2_color", 0.01, true], ["flower", 0.05, false],
+	["petals_flower1", 0.04, false], ["mushroom_cluster1", 0.015, false], ["mushroom_redcap1", 0.015, false], ["grass_mushroom1", 0.02, false]]
 const BAMBOO_GROVE := [["bamboo1", 0.14, true]]
 const MAPLE_GROVE := [["tree_large1_maple1", 0.025, true], ["maple_tree1", 0.02, true]]
 const FLOWER_MEADOW := [["flower", 0.16, false], ["petals_flower1", 0.03, false]]
@@ -74,8 +76,21 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			var k := j * s + i
 			var wk: int = gen.water_kind[k]
 			if wk == 1:
-				# Reefs: coral in warm shallows, kelp and weed in cold.
 				var depth := -h[k]
+				var zn: int = gen.zone[k]
+				# Kelp forests: tall seaweed on every other metre (Surf
+				# still gets through).
+				if zn == IslandGen.ZONE.KELP:
+					if (i + j) % 2 == 0 and rng.randf() < 0.35:
+						# Kelp grows up to the surface: tops break the water.
+						_add(spots, "seaweed%d" % [3, 4][rng.randi() % 2], Vector3(i + rng.randf_range(-0.3, 0.3), maxf(h[k], -0.9), j + rng.randf_range(-0.3, 0.3)))
+					continue
+				# Mangroves stand in the shallows.
+				if zn == IslandGen.ZONE.MANGROVE:
+					if depth < 1.0 and rng.randf() < 0.06:
+						_add(spots, "mangrove_tree1", Vector3(i + 0.5, h[k], j + 0.5))
+					continue
+				# Reefs: coral in warm shallows, kelp and weed in cold.
 				if depth > 0.4 and depth < 3.5 and reef.get_noise_2d(i, j) > 0.15 and rng.randf() < 0.12:
 					var warm := gen.temp[k] > 0.45
 					var plant := "coral%d" % rng.randi_range(1, 15) if warm and rng.randf() < 0.8 else "seaweed%d" % ([1, 2, 5, 6] if warm else [1, 2, 3, 4])[rng.randi() % 4]
@@ -108,7 +123,11 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 				rules = [["blossom_tree1", 0.02, true], ["petals_flower1", 0.03, false]]
 			if g == G.SAND and gen.moist[k] > 0.7 and gen.temp[k] > 0.55:
 				rules = [["mangrove_tree1", 0.02, true]]
+			if gen.zone[k] == IslandGen.ZONE.MANGROVE: rules = [["mangrove_tree1", 0.05, true], ["swamp_cattail1", 0.02, false]]
+			if gen.zone[k] == IslandGen.ZONE.VOLCANO_ISLET or gen.zone[k] == IslandGen.ZONE.ROCK_ISLET or gen.zone[k] == IslandGen.ZONE.ICEBERG:
+				rules = RULES.get(g, []).filter(func(rr): return not String(rr[0]).contains("tree"))
 			match gen.pocket[k]:
+				IslandGen.POCKET.FAIRY: rules = FAIRY_FOREST
 				IslandGen.POCKET.MUSHROOM: rules = MUSHROOM_GROVE
 				IslandGen.POCKET.BAMBOO: rules = BAMBOO_GROVE
 				IslandGen.POCKET.MAPLE: rules = MAPLE_GROVE

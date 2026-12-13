@@ -81,6 +81,9 @@ func _water_route(x: float, z: float) -> String:
 	var g: IslandGen = main.gen
 	var k := int(z) * IslandGen.SIZE + int(x)
 	var d := g.water_depth(x, z)
+	var zn: int = g.zone[k]
+	if g.water_kind[k] == 1 and zn in [IslandGen.ZONE.TRENCH, IslandGen.ZONE.KELP, IslandGen.ZONE.MANGROVE]:
+		return IslandGen.ZONE_ROUTES[zn]
 	match g.water_kind[k]:
 		1:
 			if d > 8.0: return "trench1" if rng.randf() < 0.4 else "ocean1"
@@ -122,7 +125,9 @@ func _spawn(p: Vector3) -> void:
 			route = routes[rng.randi() % routes.size()]
 			if g == 4 and main.gen.temp[k] > 0.66: route = ["deep_forest", "bamboo_grove1", "mushroom_forest1"][rng.randi() % 3]
 			var pk: int = main.gen.pocket[k]
-			if pk > 0: route = ["", "mushroom_forest1", "bamboo_grove1", "maple1", "orchard1", "meadow1"][pk]
+			if pk > 0: route = ["", "mushroom_forest1", "bamboo_grove1", "maple1", "orchard1", "meadow1", "fairy_forest1"][pk]
+			var zn: int = main.gen.zone[k]
+			if zn > 0: route = IslandGen.ZONE_ROUTES[zn]
 		var pool: Array = SourceRouteData.ALLOWED_POKEMON.get(route, []).duplicate()
 		pool.append_array(SourceRouteData.EXTRA_POKEMON.get(route, []))
 		var night: bool = main.clock.is_night()

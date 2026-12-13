@@ -59,9 +59,16 @@ var strip_id := PackedByteArray()     # cliff strip row (assets/cliff_strips.png
 ## Forest and meadow pockets (old game's): 0 none, see POCKET.
 var pocket := PackedByteArray()
 var tower := PackedByteArray()   # 1 where a karst tower was raised
-enum POCKET { NONE, MUSHROOM, BAMBOO, MAPLE, ORCHARD, MEADOW }
-const POCKETS := {POCKET.MEADOW: 3, POCKET.MUSHROOM: 2, POCKET.BAMBOO: 2, POCKET.ORCHARD: 2, POCKET.MAPLE: 2}
-const POCKETS_BY_TYPE := {"jungle": {POCKET.BAMBOO: 3, POCKET.MUSHROOM: 3}, "lakeland": {POCKET.MUSHROOM: 3}}
+enum POCKET { NONE, MUSHROOM, BAMBOO, MAPLE, ORCHARD, MEADOW, FAIRY }
+## Old game's other biomes, per cell (0 none): islets offshore, trenches,
+## kelp forests, mangrove coasts.
+var zone := PackedByteArray()
+enum ZONE { NONE, SANDBAR, ROCK_ISLET, VOLCANO_ISLET, ICEBERG, TRENCH, KELP, MANGROVE }
+const ZONE_ROUTES := ["", "sandbar1", "islet_peak1", "islet_volcano1", "iceberg1", "trench1", "kelp1", "mangrove1"]
+const MANGROVE_TYPES := ["jungle", "lakeland", "archipelago", "classic", "isles"]
+const POCKETS := {POCKET.FAIRY: 1, POCKET.MEADOW: 3, POCKET.MUSHROOM: 2, POCKET.BAMBOO: 2, POCKET.ORCHARD: 2, POCKET.MAPLE: 2}
+const POCKETS_BY_TYPE := {"jungle": {POCKET.BAMBOO: 3, POCKET.MUSHROOM: 3, POCKET.FAIRY: 2},
+	"lakeland": {POCKET.MUSHROOM: 3, POCKET.FAIRY: 2}}
 var temp := PackedFloat32Array()
 var moist := PackedFloat32Array()
 # Render grid, FINE samples per metre.
@@ -107,6 +114,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	water.fill(NO_WATER)
 	water_kind.resize(n); water_kind.fill(0)
 	flow.resize(n); flow.fill(Vector2.ZERO)
+	zone.resize(n); zone.fill(0)
 	falls.clear()
 	river_ends.clear()
 	_plan()
@@ -118,6 +126,8 @@ func generate(new_seed: int, new_type := "") -> void:
 			"fjordland": _fjords()
 			"karst": _karst_towers()
 			"barrier": _barrier_islands()
+	_islets()
+	_trenches()
 	_mesas()
 	_valleys()
 	_terrace()
@@ -146,6 +156,9 @@ func generate(new_seed: int, new_type := "") -> void:
 	_ground()
 	_glaciers()
 	_mudflats()
+	_salt_pans()
+	_mangroves()
+	_kelp()
 	_pockets()
 	progress = 0.60
 	_fine()
@@ -367,6 +380,10 @@ func _karst_raise() -> void:
 		var p := Vector2(SIZE, SIZE) * 0.5 + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * float(SIZE) * 0.44
 		var r := rng.randf_range(3.0, 7.0) * W
 		var top := rng.randf_range(2.6, 5.5) * LV
+		# Only from land or shallow water (towers out in deep sea looked
+		# unnatural).
+		var pk := clampi(int(p.y), 0, SIZE - 1) * SIZE + clampi(int(p.x), 0, SIZE - 1)
+		if levels[pk] < -0.6: continue
 		# A few overlapping lobes with ragged, uneven sides, not one cylinder.
 		for lobe in rng.randi_range(1, 3):
 			var c := p + Vector2.from_angle(rng.randf() * TAU) * r * rng.randf_range(0.0, 0.7)
@@ -967,6 +984,14 @@ func _ground() -> void:
 			elif n > 0.62:
 				g = G.DIRT
 			if has("karst") and h > 2.0 * LV and tower[k] == 1: g = G.FLOOR
+			# Desert islands: savanna turns to dunes (old game's).
+			if has("desert") and g == G.SAVANNA: g = G.DESERT
+			# Islets keep their own ground.
+			match zone[k]:
+				ZONE.SANDBAR: if water_kind[k] == 0: g = G.SAND
+				ZONE.ROCK_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.FLOOR
+				ZONE.VOLCANO_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.VOLCANO if n > -0.1 else G.ASH
+				ZONE.ICEBERG: if water_kind[k] == 0: g = G.ICE if n > -0.3 else G.SNOW
 			ground_id[k] = g
 			# Cliff rock from the smooth climate only (no patch noise), so one
 			# face keeps one rock instead of alternating stripes of two.
@@ -1083,7 +1108,7 @@ func _pockets() -> void:
 				var c := Vector2(rng.randi_range(40, SIZE - 41), rng.randi_range(40, SIZE - 41))
 				var k := int(c.y) * SIZE + int(c.x)
 				var g := ground_id[k]
-				var deep: bool = kind == POCKET.MUSHROOM or kind == POCKET.BAMBOO
+				var deep: bool = kind == POCKET.MUSHROOM or kind == POCKET.BAMBOO or kind == POCKET.FAIRY
 				if deep and g != G.TALL: continue
 				if not deep and g != G.MEADOW: continue
 				if kind == POCKET.BAMBOO and temp[k] < 0.5: continue
@@ -1091,7 +1116,7 @@ func _pockets() -> void:
 				for q in placed:
 					if q.distance_to(c) < spacing: near = true; break
 				if near: continue
-				var r := rng.randf_range(9.0, 14.0)
+				var r := rng.randf_range(9.0, 14.0) * (2.0 if kind == POCKET.FAIRY else 1.0)
 				for j in range(int(c.y - r * 1.5), int(c.y + r * 1.5) + 1):
 					for i in range(int(c.x - r * 1.5), int(c.x + r * 1.5) + 1):
 						var kk := j * SIZE + i
@@ -1102,6 +1127,164 @@ func _pockets() -> void:
 				counts[kind] -= 1
 				progressed = true
 				break
+
+## Islets offshore (old game's): sandbars, rock islets, small volcanoes on
+## warm or volcanic islands, icebergs on cold ones. Each its own route.
+func _islets() -> void:
+	var cold := _sum(TEMP_BIAS) < -0.15
+	var kinds: Array = [ZONE.SANDBAR, ZONE.ROCK_ISLET]
+	if is_volcanic() or _sum(TEMP_BIAS) > 0.1: kinds.append(ZONE.VOLCANO_ISLET)
+	if cold: kinds = [ZONE.ICEBERG, ZONE.ICEBERG, ZONE.ROCK_ISLET]
+	var want := rng.randi_range(2, 4)
+	var made := 0
+	var placed: Array[Vector2] = []
+	for n in 600:
+		if made >= want: break
+		var c := Vector2(rng.randi_range(60, SIZE - 61), rng.randi_range(60, SIZE - 61))
+		var k := int(c.y) * SIZE + int(c.x)
+		if levels[k] > -1.0 or levels[k] < -LEVELS * 0.5: continue
+		# Open sea all round (no land within 40 m).
+		var clear := true
+		for a8 in 12:
+			var q := c + Vector2.from_angle(TAU * a8 / 12.0) * 40.0
+			if q.x < 0 or q.y < 0 or q.x >= SIZE or q.y >= SIZE or levels[int(q.y) * SIZE + int(q.x)] > -0.3: clear = false; break
+		if not clear: continue
+		var far := true
+		for q in placed:
+			if q.distance_to(c) < 90.0: far = false; break
+		if not far: continue
+		var kind: int = kinds[rng.randi() % kinds.size()]
+		var r := rng.randf_range(8.0, 15.0) * (1.6 if rng.randf() < 0.35 else 1.0)
+		var top := 0.5
+		match kind:
+			ZONE.ROCK_ISLET: top = rng.randf_range(1.4, 2.4) * LV
+			ZONE.VOLCANO_ISLET: top = rng.randf_range(3.0, 4.5) * LV
+			ZONE.ICEBERG: top = rng.randf_range(0.7, 1.2) * LV
+		var edge := _noise(50 + made, 1.0 / 6.0, 2)
+		var reach := r * 1.5
+		for j in range(maxi(0, int(c.y - reach)), mini(SIZE, int(c.y + reach) + 1)):
+			for i in range(maxi(0, int(c.x - reach)), mini(SIZE, int(c.x + reach) + 1)):
+				var kk := j * SIZE + i
+				var d := Vector2(i, j).distance_to(c) / (r * (1.0 + 0.3 * edge.get_noise_2d(i, j)))
+				if d > 1.4: continue
+				var v: float
+				if kind == ZONE.SANDBAR:
+					v = 0.45 - d * d * 0.6
+				elif kind == ZONE.ICEBERG:
+					# A flat-topped slab with sheer sides.
+					v = top if d < 0.85 else lerpf(top, -1.0, smoothstep(0.85, 1.05, d))
+				elif kind == ZONE.VOLCANO_ISLET:
+					# A cone with a shallow crater.
+					v = top * (1.0 - d) + 0.3 - (top * 0.35 if d < 0.22 else 0.0)
+				else:
+					v = top * clampf(1.15 - d, 0.0, 1.0) + 0.3 * (1.0 - d)
+				v = maxf(v, levels[kk])
+				if v > levels[kk]:
+					levels[kk] = v
+				if d < 1.2: zone[kk] = kind
+		placed.append(c)
+		made += 1
+
+## Ocean trenches (old game's): winding bands of deep, dark water out at sea.
+func _trenches() -> void:
+	var made := 0
+	for n in 200:
+		if made >= 2: break
+		var c := Vector2(rng.randi_range(40, SIZE - 41), rng.randi_range(40, SIZE - 41))
+		if levels[int(c.y) * SIZE + int(c.x)] > -1.5: continue
+		var heading := rng.randf() * TAU
+		var length := rng.randi_range(160, 320)
+		var w := rng.randf_range(6.0, 10.0)
+		var p := c
+		var cut := 0
+		for step in length:
+			heading += rng.randf_range(-0.06, 0.06)
+			p += Vector2.from_angle(heading)
+			if p.x < 10 or p.y < 10 or p.x > SIZE - 11 or p.y > SIZE - 11: break
+			var pk := int(p.y) * SIZE + int(p.x)
+			# Stay well off the land.
+			if levels[pk] > -1.2: heading += PI * 0.5; continue
+			var ww := w * (0.7 + 0.3 * sin(step * 0.05))
+			for j in range(int(p.y - ww - 3), int(p.y + ww + 4)):
+				for i in range(int(p.x - ww - 3), int(p.x + ww + 4)):
+					var kk := j * SIZE + i
+					var d := Vector2(i, j).distance_to(p)
+					if d > ww + 3.0 or levels[kk] > -1.0: continue
+					levels[kk] = minf(levels[kk], lerpf(-LEVELS * 0.45, levels[kk], smoothstep(ww * 0.5, ww + 3.0, d)))
+					if d < ww: zone[kk] = ZONE.TRENCH
+			cut += 1
+		if cut > 60: made += 1
+
+## Kelp forests (old game's): patches of sea a few metres off the coast,
+## thick with tall seaweed.
+func _kelp() -> void:
+	var made := 0
+	for n in 400:
+		if made >= 3: break
+		var c := Vector2i(rng.randi_range(30, SIZE - 31), rng.randi_range(30, SIZE - 31))
+		var k := c.y * SIZE + c.x
+		if water_kind[k] != 1 or heights[k] > -1.2 or heights[k] < -3.2: continue
+		if not _land_within(c, 18): continue
+		var r := rng.randf_range(12.0, 18.0)
+		for j in range(c.y - int(r), c.y + int(r) + 1):
+			for i in range(c.x - int(r), c.x + int(r) + 1):
+				var kk := j * SIZE + i
+				if water_kind[kk] == 1 and heights[kk] < -0.9 and heights[kk] > -3.8 and Vector2(i, j).distance_to(Vector2(c)) < r and zone[kk] == 0:
+					zone[kk] = ZONE.KELP
+		made += 1
+
+func _land_within(c: Vector2i, reach: int) -> bool:
+	for a8 in 16:
+		var q := Vector2(c) + Vector2.from_angle(TAU * a8 / 16.0) * reach
+		if q.x < 0 or q.y < 0 or q.x >= SIZE or q.y >= SIZE: continue
+		if water_kind[int(q.y) * SIZE + int(q.x)] == 0: return true
+	return false
+
+## Mangroves (old game's): stretches of wooded coast where trees stand in
+## the shallows and the beach behind turns to mud.
+func _mangroves() -> void:
+	var ok := false
+	for part in parts: if part in MANGROVE_TYPES: ok = true
+	if not ok: return
+	var made := 0
+	for n in 400:
+		if made >= 3: break
+		var c := Vector2i(rng.randi_range(30, SIZE - 31), rng.randi_range(30, SIZE - 31))
+		var k := c.y * SIZE + c.x
+		if ground_id[k] != G.SAND or water_kind[k] != 0 or temp[k] < 0.45 or moist[k] < 0.45: continue
+		if not _near_sea(c.x, c.y): continue
+		var r := rng.randf_range(14.0, 22.0)
+		for j in range(c.y - int(r), c.y + int(r) + 1):
+			for i in range(c.x - int(r), c.x + int(r) + 1):
+				var kk := j * SIZE + i
+				if Vector2(i, j).distance_to(Vector2(c)) > r: continue
+				if water_kind[kk] == 1 and heights[kk] > -1.2:
+					zone[kk] = ZONE.MANGROVE
+				elif water_kind[kk] == 0 and ground_id[kk] == G.SAND:
+					zone[kk] = ZONE.MANGROVE
+					ground_id[kk] = G.SWAMP_MUD
+		made += 1
+
+## Salt flats (old game's): one or two white salt pans in open desert.
+func _salt_pans() -> void:
+	var made := 0
+	var want := 2 if has("desert") else 1
+	for n in 400:
+		if made >= want: break
+		var c := Vector2i(rng.randi_range(40, SIZE - 41), rng.randi_range(40, SIZE - 41))
+		var k := c.y * SIZE + c.x
+		if ground_id[k] != G.DESERT: continue
+		var rx := rng.randf_range(12.0, 22.0)
+		var ry := rng.randf_range(16.0, 28.0)
+		var edge := _noise(60 + made, 1.0 / 6.0, 2)
+		var hk := heights[k]
+		for j in range(c.y - int(ry * 1.3), c.y + int(ry * 1.3) + 1):
+			for i in range(c.x - int(rx * 1.3), c.x + int(rx * 1.3) + 1):
+				var kk := j * SIZE + i
+				var d := Vector2((i - c.x) / rx, (j - c.y) / ry).length()
+				if d < 1.0 + 0.25 * edge.get_noise_2d(i, j) and ground_id[kk] == G.DESERT and absf(heights[kk] - hk) < 1.0:
+					ground_id[kk] = G.SALT
+		made += 1
 
 func _near_sea(i: int, j: int) -> bool:
 	for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
