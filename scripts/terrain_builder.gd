@@ -64,6 +64,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 	var idx := PackedInt32Array()
 	var cols := PackedColorArray()
 	var map := {}
+	var wet_v := PackedByteArray()
 	for j in range(j0, j1):
 		for i in range(i0, i1):
 			var k := j * s + i
@@ -93,6 +94,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 						y = fh[c] - 0.1
 						if top > IslandGen.NO_WATER + 1.0: y = clampf(y, top - 0.3, top)
 					verts.append(Vector3(cx * step, y, cy * step))
+					wet_v.append(1 if fw[c] > IslandGen.NO_WATER + 1.0 else 0)
 					# River current for the water shader (0.5 = still).
 					var ck := clampi(int(round(cy * step)), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(round(cx * step)), 0, IslandGen.SIZE - 1)
 					var fv: Vector2 = gen.flow[ck]
@@ -111,6 +113,15 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 				var yb: float = verts[ids[t[1]]].y
 				var yc: float = verts[ids[t[2]]].y
 				if maxf(ya, maxf(yb, yc)) - minf(ya, minf(yb, yc)) > 0.45: continue
+				# Water tilted between wet points is a rapid or fall (drawn as
+				# a fall sheet): leave it out, it showed as glassy facets.
+				var lo := INF
+				var hi := -INF
+				for e in t:
+					if wet_v[ids[e]] == 1:
+						lo = minf(lo, verts[ids[e]].y)
+						hi = maxf(hi, verts[ids[e]].y)
+				if hi - lo > 0.2: continue
 				idx.append_array([ids[t[0]], ids[t[1]], ids[t[2]]])
 	if idx.is_empty():
 		return []
@@ -138,8 +149,18 @@ static func falls_arrays(gen: IslandGen) -> Array:
 		var d3 := Vector3(flow.x, 0, flow.y)
 		var side := Vector3(-flow.y, 0, flow.x)
 		# Profile: back over the lip, round the crest, down, out at the pool.
+		# The way down has a point every half metre so the sheet can drape
+		# over the rock below it (a tall fall over terraces is a cascade; a
+		# straight sheet had the steps poking through it).
 		var prof := [top - d3 * 0.45 + Vector3(0, 0.03, 0), top + d3 * 0.05 + Vector3(0, -0.05, 0),
-			top + d3 * 0.22 + Vector3(0, -0.35, 0), foot + d3 * 0.25 + Vector3(0, 0.15, 0), foot + d3 * 0.4 + Vector3(0, -0.04, 0)]
+			top + d3 * 0.22 + Vector3(0, -0.35, 0)]
+		var p0: Vector3 = prof[2]
+		var p1 := foot + d3 * 0.25 + Vector3(0, 0.15, 0)
+		var segs := maxi(1, int(Vector2(p1.x - p0.x, p1.z - p0.z).length() / 0.5))
+		for q in range(1, segs):
+			prof.append(p0.lerp(p1, float(q) / segs))
+		prof.append(p1)
+		prof.append(foot + d3 * 0.4 + Vector3(0, -0.04, 0))
 		var vs := [0.0]
 		for q in range(1, prof.size()): vs.append(vs[q - 1] + (prof[q] as Vector3).distance_to(prof[q - 1]))
 		var length: float = vs[vs.size() - 1]
@@ -151,7 +172,10 @@ static func falls_arrays(gen: IslandGen) -> Array:
 				var x := u * 2.0 - 1.0
 				# The middle bows out a little: water pushes over the lip.
 				var bow := d3 * 0.18 * (1.0 - x * x) * (1.0 if q > 0 else 0.3)
-				verts.append(prof[q] + side * hw * x + bow)
+				var pt: Vector3 = prof[q] + side * hw * x + bow
+				if q >= 2 and q < prof.size() - 1:
+					pt.y = maxf(pt.y, gen.height_at(pt.x, pt.z) + 0.15)
+				verts.append(pt)
 				uvs.append(Vector2(u, vs[q]))
 				uv2s.append(Vector2(hw * 2.0, length))
 				cols.append(Color(0, 0, 0))

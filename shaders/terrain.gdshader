@@ -103,8 +103,14 @@ void fragment() {
 	// cliff edges into a zigzag and left lone diamonds on small banks.
 	vec3 sn = normalize(wnrm);
 	float steep = smoothstep(0.72, 0.5, sn.y);
+	// A very steep triangle is rock whatever its smoothed normal says (at
+	// cliff lips those showed as spikes of ground on the face).
+	steep = max(steep, smoothstep(0.42, 0.3, fn.y));
 	if (steep > 0.0) {
-		float s = kind_at(floor(wpos.xz + 0.5)).g;
+		// Where two rocks meet on one face the seam wanders a metre either
+		// way instead of a straight cut.
+		vec2 sj = (vec2(vnoise(px / 26.0 + 3.0), vnoise(px / 26.0 + 41.0)) - 0.5) * 2.2;
+		float s = kind_at(floor(wpos.xz + sj + 0.5)).g;
 		float lf = fract((wpos.y - shore_y) / level_h - 0.02);
 		float v = (1.0 - lf) * 40.0;
 		float row = (s * 40.0 + clamp(floor(v), 0.0, 39.0) + 0.5) / 320.0;

@@ -167,6 +167,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	_kelp()
 	_pockets()
 	progress = 0.60
+	_dry_shallows()
 	_fine()
 	progress = 0.80
 	_pick_spawn()
@@ -721,6 +722,25 @@ func _cut_river(path: PackedVector2Array) -> void:
 				if water_kind[k] == 2: continue
 				if not best.has(k) or d < best[k][0]:
 					best[k] = [d, surface, w, path[mini(n + 1, path.size() - 1)] - path[maxi(n - 1, 0)]]
+	# Banks: ground just outside the channel that sits below the water
+	# (a river running across a slope) is raised a little over it, so the
+	# water never hangs above the land beside it.
+	var bank := {}
+	for n in path.size():
+		var p := path[n]
+		var w := minf(1.6 + n * 0.02, 3.5 * FEAT)
+		for j in range(int(p.y - w) - 3, int(p.y + w) + 4):
+			for i in range(int(p.x - w) - 3, int(p.x + w) + 4):
+				var d := Vector2(i, j).distance_to(p)
+				if d <= w or d > w + 2.0: continue
+				var k := j * SIZE + i
+				if best.has(k) or water_kind[k] != 0: continue
+				bank[k] = maxf(bank.get(k, -INF), surf[n] + 0.12)
+	for k in bank:
+		var want: float = bank[k]
+		if heights[k] < want and heights[k] > want - 1.2:
+			carve[k] -= want - heights[k]
+			heights[k] = want
 	for k in best:
 		var d: float = best[k][0]
 		var s: float = best[k][1]
@@ -731,21 +751,23 @@ func _cut_river(path: PackedVector2Array) -> void:
 		var fd: Vector2 = best[k][3]
 		# Faster in the middle of the channel.
 		flow[k] = fd.normalized() * (0.4 + 0.6 * (1.0 - d / w)) if fd != Vector2.ZERO else Vector2.ZERO
-	# Falls: each run of steep steps down the path becomes one fall.
+	# Falls: each run of steep steps down the path (0.12 m a metre or more,
+	# 0.3 m in all) becomes one fall; gentler runs stay river.
 	var n := 1
 	while n < path.size():
-		if surf[n - 1] - surf[n] < 0.3:
+		if surf[n - 1] - surf[n] < 0.12:
 			n += 1
 			continue
 		var a := n - 1
-		while n < path.size() and surf[n - 1] - surf[n] >= 0.3: n += 1
+		while n < path.size() and surf[n - 1] - surf[n] >= 0.12: n += 1
 		var b := n - 1
+		if surf[a] - surf[b] < 0.3: continue
 		var flow := (path[b] - path[a]).normalized()
 		if flow == Vector2.ZERO: continue
 		var w := minf(1.6 + a * 0.02, 3.5 * FEAT)
 		var top := path[a].lerp(path[b], 0.2)
 		var foot := path[a].lerp(path[b], 0.8)
-		falls.append([Vector3(top.x, surf[a], top.y), Vector3(foot.x, surf[b], foot.y), flow, w + 0.3])
+		falls.append([Vector3(top.x, surf[a], top.y), Vector3(foot.x, surf[b], foot.y), flow, w + 0.15])
 		# Cut the chute and plunge pool: no rock spur in front of the sheet,
 		# none poking through the foam.
 		var t0 := path[a]
@@ -757,9 +779,16 @@ func _cut_river(path: PackedVector2Array) -> void:
 				if i < 1 or j < 1 or i >= SIZE - 1 or j >= SIZE - 1: continue
 				var q := Vector2(i, j)
 				var t := clampf((q - t0).dot(seg) / seg.length_squared(), 0.0, 1.0)
-				if q.distance_to(t0 + seg * t) > w - 0.3 or water_kind[j * SIZE + i] != 3: continue
+				var k := j * SIZE + i
+				if q.distance_to(t0 + seg * t) > w + 0.3 or not water_kind[k] in [0, 3]: continue
+				# The slot as wide as the sheet, its water at the pool's level
+				# (it kept the river's levels from above and hung there as a
+				# block up to the lip).
 				var line := surf[a] if t < 0.08 else surf[b]
-				_lower(j * SIZE + i, line - 0.6)
+				_lower(k, line - 0.6)
+				water_kind[k] = 3
+				water[k] = line
+				self.flow[k] = flow
 	river_ends.append([last, into_lake])
 
 # --- Settled water ----------------------------------------------------------
@@ -1006,8 +1035,9 @@ func _ground() -> void:
 			var m0 := moist[k]
 			var s := 0
 			h = h_top
-			if water_kind[k] != 0: s = 0
-			elif volcanic and h > LEVELS * 0.6: s = 6
+			# Water cells too: their channel walls showed forest earth in
+			# deserts and on volcanoes.
+			if volcanic and h > LEVELS * 0.6: s = 6
 			elif t0 < 0.16: s = 3
 			elif has("karst") and h > 2.0 * LV and tower[k] == 1: s = 7
 			elif t0 > 0.55 and m0 < 0.42 and h > LEVELS * 0.45: s = 5
@@ -1304,6 +1334,34 @@ func _near_sea(i: int, j: int) -> bool:
 ## FINE samples per metre: levels, gradient, carving and colour are
 ## interpolated and the terrace shape applied again at this detail, so cliff
 ## faces are half a metre wide.
+## Sea only a hand deep and well away from open water (a strip along a
+## cliff foot, a dip behind the beach) is dry sand: drawn, it was a white
+## band of foam inland.
+func _dry_shallows() -> void:
+	var reach := PackedInt32Array()
+	reach.resize(SIZE * SIZE)
+	reach.fill(-1)
+	var queue: Array[int] = []
+	for k in SIZE * SIZE:
+		if water_kind[k] == 1 and heights[k] < -0.6:
+			reach[k] = 0
+			queue.append(k)
+	var head := 0
+	while head < queue.size():
+		var k: int = queue[head]
+		head += 1
+		if reach[k] >= 6: continue
+		for d in [1, -1, SIZE, -SIZE]:
+			var q: int = k + d
+			if q >= 0 and q < SIZE * SIZE and water_kind[q] == 1 and reach[q] < 0:
+				reach[q] = reach[k] + 1
+				queue.append(q)
+	for k in SIZE * SIZE:
+		if water_kind[k] == 1 and reach[k] < 0 and heights[k] > -0.4:
+			water_kind[k] = 0
+			heights[k] = 0.25
+			if ground_id[k] != G.SAND and ground_id[k] != G.MUDFLAT: ground_id[k] = G.SAND
+
 func _fine() -> void:
 	fine_heights.resize(FS * FS)
 	fine_colors.resize(FS * FS)
@@ -1332,7 +1390,14 @@ func _fine() -> void:
 			var rl := roll[k] * w0 + roll[k1] * w1 + roll[k2] * w2 + roll[k3] * w3
 			var fk := fj * FS + fi
 			var near := (j0 + int(ty + 0.5)) * SIZE + i0 + int(tx + 0.5)
-			var sh := _shape(h, g, _ramp_noise.get_noise_2d(x, y), steps[near])
+			# Where the corners differ in steps per cliff, blend their shapes
+			# (the nearest cell's alone drew 1 m stairs along the border).
+			var rn := _ramp_noise.get_noise_2d(x, y)
+			var sh: float
+			if steps[k] == steps[k1] and steps[k] == steps[k2] and steps[k] == steps[k3]:
+				sh = _shape(h, g, rn, steps[k])
+			else:
+				sh = _shape(h, g, rn, steps[k]) * w0 + _shape(h, g, rn, steps[k1]) * w1 + _shape(h, g, rn, steps[k2]) * w2 + _shape(h, g, rn, steps[k3]) * w3
 			fine_heights[fk] = sh + rl - cv
 			fine_colors[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
 			var wy := 0.0
@@ -1347,6 +1412,10 @@ func _fine() -> void:
 			if ww > 0.7:
 				fine_heights[fk] = minf(fine_heights[fk], fine_water[fk] - 0.12)
 			fine_lava[fk] = 1 if water_kind[k] == 4 or water_kind[k1] == 4 or water_kind[k2] == 4 or water_kind[k3] == 4 else 0
+			# Dry land all round never dips under the sea (the sea showed
+			# through as a white band at some cliff feet).
+			if water_kind[k] == 0 and water_kind[k1] == 0 and water_kind[k2] == 0 and water_kind[k3] == 0 and heights[k] > 0.2:
+				fine_heights[fk] = maxf(fine_heights[fk], 0.08)
 
 ## Up to three cave mouths at the foot of tall cliffs, facing any way, on
 ## rocky, snowy or volcanic ground, far apart.
@@ -1407,7 +1476,7 @@ func _caves() -> void:
 	for j in range(12, SIZE - 12, 4):
 		for i in range(12, SIZE - 12, 4):
 			var k := j * SIZE + i
-			if water_kind[k] != 0 or heights[k] < 1.0: continue
+			if water_kind[k] != 0 or heights[k] < RAMP + 0.6: continue
 			if ground_id[k] in [G.SAND, G.SWAMP_MUD, G.SWAMP_GRASS, G.MUDFLAT, G.SALT, G.ICE, G.PATH]: continue
 			var ok := true
 			for dj in range(-6, 7, 2):
@@ -1476,6 +1545,15 @@ func _mouths() -> void:
 		# Ground entrance: the ramp, short of the arch (its roof shows the
 		# ground above). Cliff mouth: a worn patch on the way in (the cells
 		# further in also hold the cliff top).
+		# Cliff mouth: the cut and the arch show the cliff's own rock (the
+		# foot cell could carry another strip, and the arch took it).
+		if not cave_ground[n]:
+			var back: Vector2i = caves[n] - cave_dirs[n] * 3
+			var rock := strip_id[back.y * SIZE + back.x]
+			for cj in range(caves[n].y - 4, caves[n].y + 5):
+				for ci in range(caves[n].x - 4, caves[n].x + 5):
+					var v := Vector2(ci + 0.5, cj + 0.5) - c
+					if -v.dot(d) > -1.0 and absf(v.dot(side)) < 2.5: strip_id[cj * SIZE + ci] = rock
 		var t_a := 0.0 if cave_ground[n] else -2.5
 		var t_b := RAMP_LEN - 0.6 if cave_ground[n] else 0.4
 		for cj in range(caves[n].y - 7, caves[n].y + 8):
