@@ -112,9 +112,9 @@ func _spawn(p: Vector3) -> void:
 		if swim:
 			route = _water_route(x, z)
 		elif main.cave != null:
-			if absf(x - Cave.ORIGIN.x - Cave.W * 0.5) > Cave.W * 0.5 or absf(z - Cave.ORIGIN.z - Cave.H * 0.5) > Cave.H * 0.5: continue
+			if not main.cave.in_cave(x, z): continue
 			if main.cave.blocked(x, z): continue
-			route = "cave_deep1" if z < Cave.ORIGIN.z + Cave.H * 0.4 else "cave_rock1"
+			route = main.cave.route_at(z)
 		elif main.landmarks.area(Vector3(x, 0, z)) != "":
 			route = "pkmnmansion1" if main.landmarks.area(Vector3(x, 0, z)) == "mansion" else "ruins1_inner"
 			if route == "pkmnmansion1" and main.clock.is_night(): route = "graveyard_haunted1"

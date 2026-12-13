@@ -82,6 +82,7 @@ var debug: DebugMenu
 var cave: Cave
 var cave_cool := 0.0
 var cave_door := Vector3.ZERO
+var cave_members: Array[int] = []   # island mouths of this cave, by exit
 
 func _ready() -> void:
 	if OS.has_feature("mobile"):
@@ -668,7 +669,7 @@ func _build_world() -> void:
 		mi.position = gen.cave_spots(n)[0]
 		mi.rotation.y = atan2(float(d.x), float(d.y))
 		world_root.add_child(mi)
-	print("Caves %d %s %s" % [gen.caves.size(), gen.caves, gen.cave_dirs])
+	print("Caves %d %s %s kinds %s systems %s" % [gen.caves.size(), gen.caves, gen.cave_dirs, gen.cave_kinds, gen.cave_sys])
 	save.replay()
 	var sp := gen.spawn
 	if OS.get_environment("PW3D_AT") != "":
@@ -766,7 +767,8 @@ func _cave_check(delta: float) -> void:
 	if gen == null or player.process_mode == Node.PROCESS_MODE_DISABLED: return
 	var p := player.global_position
 	if cave != null:
-		if p.z > cave.exit_z and cave_cool <= 0.0: _leave_cave(true)
+		var e := cave.exit_at(p)
+		if e >= 0 and cave_cool <= 0.0: _leave_cave(true, cave_members[e] if e < cave_members.size() else -1)
 		return
 	if cave_cool > 0.0: return
 	for n in gen.caves.size():
@@ -778,13 +780,14 @@ func _cave_check(delta: float) -> void:
 func _enter_cave(n: int) -> void:
 	var c: Vector2i = gen.caves[n]
 	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
-	cave = Cave.new(seed_value * 7 + n, strip if strip in [3, 6] else 7)
+	cave_members = gen.cave_members(n)
+	cave = Cave.new(seed_value * 7 + gen.cave_sys[n], strip if strip in [3, 6] else 7, gen.cave_kinds[n], cave_members.size())
 	add_child(cave.root)
 	cave_door = gen.cave_spots(n)[2]
 	world_root.visible = false
 	sea_plane.visible = false
 	player.gen = null
-	player.global_position = cave.entry
+	player.global_position = cave.entry_for(maxi(cave_members.find(n), 0))
 	cam_focus = player.global_position
 	camera.global_position = cam_focus + cam_off()
 	clock.in_cave = true
@@ -792,7 +795,8 @@ func _enter_cave(n: int) -> void:
 	wild.reset(cave.root)
 	survival.stations.append(["PEDESTAL", cave.pedestal])
 
-func _leave_cave(back: bool) -> void:
+func _leave_cave(back: bool, out_of := -1) -> void:
+	if out_of >= 0: cave_door = gen.cave_spots(out_of)[2]
 	cave.root.queue_free()
 	cave = null
 	survival.stations = survival.stations.filter(func(s): return s[0] != "PEDESTAL")
@@ -806,6 +810,38 @@ func _leave_cave(back: bool) -> void:
 		cam_focus = player.global_position
 		camera.global_position = cam_focus + cam_off()
 	cave_cool = 1.5
+
+## Test: every cave gets a shot inside; a cave system is left by another
+## exit and must land at that exit's mouth.
+func _test_caves(prefix: String) -> void:
+	# Every cave: a shot inside; a cave system: out the other exit
+	# lands at the other mouth.
+	if cave != null: _leave_cave(true)
+	for n in gen.caves.size():
+		_enter_cave(n)
+		for f in 30: await get_tree().process_frame
+		player.global_position += Vector3(0, 0, -6)
+		cam_focus = player.global_position
+		camera.global_position = cam_focus + cam_off()
+		for f in 20: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_cave%d.png" % n)
+		var mem := cave_members.duplicate()
+		var other := -1
+		if mem.size() > 1:
+			var e := (mem.find(n) + 1) % mem.size()
+			player.global_position = cave.entry_for(e)
+			cave_cool = 0.0
+			Input.action_press("ui_down")
+			for f in 200:
+				await get_tree().process_frame
+				if cave == null: break
+			Input.action_release("ui_down")
+			other = mem[e]
+		if cave != null: _leave_cave(true)
+		var door: Vector3 = gen.cave_spots(other if other >= 0 else n)[2]
+		print("TEST cave ", n, " kind ", gen.cave_kinds[n], " exits ", mem.size(), " out at mouth ", other, " near door ", player.global_position.distance_to(door) < 2.0)
+		cave_cool = 2.0
+		print("TEST cave pos ", player.global_position)
 
 ## Test hook: PW3D_SHOT=<prefix> saves screenshots after the island is built
 ## (at the spawn, at a cliff, and an overview), then quits.
@@ -842,6 +878,10 @@ func _shot_run() -> void:
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_CAVETEST") != "":
+		await _test_caves(prefix)
+		get_tree().quit()
+		return
 	if OS.get_environment("PW3D_TEST") != "":
 		# Pad: hold the stick right with one finger, tap A and RB with others.
 		var from := player.global_position
@@ -1119,6 +1159,7 @@ func _shot_run() -> void:
 				if cave == null: break
 			Input.action_release("ui_down")
 			print("TEST walked out ", cave == null, " at ", player.global_position)
+			await _test_caves(prefix)
 			if cave != null: _leave_cave(true)
 		# Surf out to sea: water Pokémon swim up around you.
 		var swim_back := player.global_position

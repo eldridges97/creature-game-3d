@@ -79,6 +79,8 @@ var fine_lava := PackedByteArray()      # 1 where that surface is lava
 var spawn := Vector2.ZERO
 var caves: Array[Vector2i] = []
 var cave_dirs: Array[Vector2i] = []      # each mouth faces this way (out of the cliff)
+var cave_kinds: Array[int] = []          # Cave.KIND per mouth
+var cave_sys: Array[int] = []            # mouths with the same id share one cave
 var sites := {}                   # landmark name -> centre cell   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
 ## Waterfalls: [top centre Vector3, bottom centre Vector3, flow Vector2, half width].
@@ -1347,6 +1349,8 @@ func _fine() -> void:
 func _caves() -> void:
 	caves.clear()
 	cave_dirs.clear()
+	cave_kinds.clear()
+	cave_sys.clear()
 	var face := {}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 404
@@ -1388,7 +1392,34 @@ func _caves() -> void:
 		if ok:
 			caves.append(p)
 			cave_dirs.append(face[p])
-		if caves.size() >= 3: break
+		if caves.size() >= 4: break
+	# Kinds: sea caves by the sea, then deep or crystal caves now and then.
+	for c in caves:
+		var sea := false
+		for a8 in 8:
+			var q := Vector2(c) + Vector2.from_angle(TAU * a8 / 8.0) * 10.0
+			if q.x >= 0 and q.y >= 0 and q.x < SIZE and q.y < SIZE and water_kind[int(q.y) * SIZE + int(q.x)] == 1: sea = true
+		var r := rng.randf()
+		cave_kinds.append(Cave.KIND.SEA if sea else (Cave.KIND.CRYSTAL if r < 0.25 else (Cave.KIND.DEEP if r < 0.5 else Cave.KIND.ROCK)))
+		cave_sys.append(cave_sys.size())
+	# A cave system: the two nearest mouths (within 250 m) share one cave.
+	var best := INF
+	var pair := Vector2i(-1, -1)
+	for a in caves.size():
+		for b in range(a + 1, caves.size()):
+			var d := Vector2(caves[a]).distance_to(Vector2(caves[b]))
+			if d < best: best = d; pair = Vector2i(a, b)
+	if pair.x >= 0 and best < 250.0:
+		cave_sys[pair.y] = cave_sys[pair.x]
+		if cave_kinds[pair.y] == Cave.KIND.SEA: cave_kinds[pair.x] = Cave.KIND.SEA
+		cave_kinds[pair.y] = cave_kinds[pair.x]
+
+## Mouths sharing cave n's cave, in exit order (n's own among them).
+func cave_members(n: int) -> Array[int]:
+	var out: Array[int] = []
+	for m in caves.size():
+		if cave_sys[m] == cave_sys[n]: out.append(m)
+	return out
 
 ## Cave n's mouth: [mouth spot against the wall, way in, door outside].
 func cave_spots(n: int) -> Array:

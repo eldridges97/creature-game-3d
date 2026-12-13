@@ -32,7 +32,7 @@ func _ready() -> void:
 ## Old biome name for a spot on the island.
 func biome_at(x: float, z: float) -> String:
 	if main.gen == null: return "FOREST"
-	if main.cave != null: return "RUINS" if z < Cave.ORIGIN.z + Cave.H * 0.4 else "MOUNTAIN"
+	if main.cave != null: return "RUINS" if z < Cave.ORIGIN.z + main.cave.H * 0.4 else "MOUNTAIN"
 	var gen: IslandGen = main.gen
 	var k := clampi(int(z), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(x), 0, IslandGen.SIZE - 1)
 	for d in [3, -3, 3 * IslandGen.SIZE, -3 * IslandGen.SIZE]:
