@@ -167,6 +167,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	_kelp()
 	_pockets()
 	progress = 0.60
+	_drop_hanging_water()
 	_dry_shallows()
 	_fine()
 	progress = 0.80
@@ -1334,6 +1335,41 @@ func _near_sea(i: int, j: int) -> bool:
 ## FINE samples per metre: levels, gradient, carving and colour are
 ## interpolated and the terrace shape applied again at this detail, so cliff
 ## faces are half a metre wide.
+## River water standing over an open edge (sea or ground well below it
+## right beside) has nothing holding it up: drawn, it was a pale slab hanging
+## on a ledge by a waterfall. A fall's own chute keeps its water.
+func _drop_hanging_water() -> void:
+	for pass_n in 3:
+		if _drop_hanging_pass() == 0: break
+
+func _drop_hanging_pass() -> int:
+	var drop: Array[int] = []
+	for j in range(1, SIZE - 1):
+		for i in range(1, SIZE - 1):
+			var k := j * SIZE + i
+			if water_kind[k] != 3: continue
+			var p := Vector2(i + 0.5, j + 0.5)
+			var down := Vector2.ZERO   # a fall's way down, where its sheet hides the drop
+			for f in falls:
+				var a2 := Vector2(f[0].x, f[0].z)
+				var b2 := Vector2(f[1].x, f[1].z)
+				if p.distance_to(Geometry2D.get_closest_point_to_segment(p, a2, b2)) < f[3] + 0.5:
+					down = (b2 - a2).normalized() if a2.distance_to(b2) > 0.01 else Vector2(f[2]).normalized()
+					break
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var q: int = k + d.y * SIZE + d.x
+				var wk := water_kind[q]
+				# Ground, sea, or a river pool a step below.
+				var y := heights[q] if wk == 0 else (0.0 if wk == 1 else water[q])
+				if wk != 4 and y < water[k] - 0.8 and Vector2(d).dot(down) < 0.5:
+					drop.append(k)
+					break
+	for k in drop:
+		water_kind[k] = 0
+		water[k] = NO_WATER
+		flow[k] = Vector2.ZERO
+	return drop.size()
+
 ## Sea only a hand deep and well away from open water (a strip along a
 ## cliff foot, a dip behind the beach) is dry sand: drawn, it was a white
 ## band of foam inland.

@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
+render_mode cull_front, unshaded, blend_mix, depth_draw_never;
 // Waterfalls, smooth: a glassy crest over the lip, streaky water racing
 // down with soft white bands, misty edges, churning foam at the foot; the
 // pool below carries soft foam and spreading rings.
