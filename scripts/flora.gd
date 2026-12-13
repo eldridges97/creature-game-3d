@@ -9,7 +9,7 @@ const G := IslandGen.G
 ## Ground layer -> [sprite, chance per m², blocks?]
 const RULES := {
 	G.MEADOW: [["tree_large1_oak1", 0.003, true], ["tree_oak1", 0.003, true], ["tree_birch1", 0.002, true],
-		["maple_tree1", 0.002, true], ["bush2_color", 0.005, true], ["petals_flower1", 0.012, false],
+		["maple_tree1", 0.002, true], ["bush2_color", 0.005, true], ["petals_flower1", 0.012, false], ["flower", 0.02, false],
 		["rock1_color", 0.0015, true], ["stump_mossy1", 0.0008, true]],
 	G.TALL: [["tree_large1_oak1", 0.012, true], ["tree_large1_oak2", 0.012, true], ["tree_oak1", 0.012, true],
 		["tree_large1_maple1", 0.008, true], ["tree_large1_birch1", 0.006, true], ["bush2_color", 0.008, true],
@@ -17,7 +17,7 @@ const RULES := {
 	G.TAIGA: [["taiga_tree1", 0.03, true], ["tree_spruce2", 0.01, true], ["tree_pine1", 0.01, true], ["rock4", 0.003, true]],
 	G.SNOW: [["tree_spruce1", 0.012, true], ["rock_ice2", 0.003, true]],
 	G.ICE: [["rock_ice2", 0.004, true]],
-	G.ALPINE: [["tree_spruce1", 0.008, true], ["alpine_flower1", 0.03, false], ["rock4", 0.004, true]],
+	G.ALPINE: [["tree_spruce1", 0.008, true], ["flower", 0.03, false], ["rock4", 0.004, true]],
 	G.FLOOR: [["rock4", 0.008, true], ["rock1_color", 0.004, true]],
 	G.SAVANNA: [["tree_savanna1", 0.0025, true], ["bush_savanna1", 0.008, true]],
 	G.DESERT: [["cactus2", 0.003, true], ["cactus3", 0.002, true], ["cactus1", 0.003, true], ["aloe_large1", 0.0015, true], ["rock1_color", 0.001, true]],
@@ -35,6 +35,8 @@ const RULES := {
 ## Warm, wet forest becomes jungle.
 const JUNGLE := [["palm_tree4", 0.01, true], ["palm_tree5", 0.008, true], ["jungle_vinetree1", 0.02, true],
 	["bamboo1", 0.01, true], ["mushroom_redcap1", 0.003, false]]
+## Flower colours (the old game's flower tiles); each patch leans to one.
+const FLOWERS := ["flower_yellow1", "flower_blue1", "flower_pink1", "flower_orange1", "alpine_flower1"]
 ## Everything placed, for gathering: [name, position, multimesh, index].
 static var objects: Array = []
 ## Collision shape per solid position.
@@ -102,9 +104,10 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			for r in rules:
 				roll -= float(r[1])
 				if roll < 0.0:
-					# Alpine flowers lie flat in the grass, as the old ground tile.
-					if r[0] == "alpine_flower1":
-						_add(flats, r[0], p + Vector3(0, 0.03, 0))
+					if r[0] == "flower":
+						var c := int((blossom.get_noise_2d(i * 3.1 + 500.0, j * 3.1) + 1.0) * 2.5) % FLOWERS.size()
+						if rng.randf() < 0.2: c = rng.randi() % FLOWERS.size()
+						_add(spots, FLOWERS[c], p)
 					else:
 						_add(spots, r[0], p)
 					if r[2]: solid.append(p)

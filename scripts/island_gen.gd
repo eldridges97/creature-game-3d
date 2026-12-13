@@ -61,6 +61,9 @@ var caves: Array[Vector2i] = []
 var cave_dirs: Array[Vector2i] = []      # each mouth faces this way (out of the cliff)
 var sites := {}                   # landmark name -> centre cell   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
+## Waterfalls: [top centre Vector3, bottom centre Vector3, flow Vector2, half width].
+var falls: Array = []
+var river_ends: Array = []   # [end cell Vector2, into a lake?] (tests)
 var river_count := 0
 # Landmass plan (relative to the grid centre, metres).
 var centers: Array[Vector2] = []
@@ -88,6 +91,8 @@ func generate(new_seed: int, new_type := "") -> void:
 	carve.fill(0.0)
 	water.fill(NO_WATER)
 	water_kind.resize(n); water_kind.fill(0)
+	falls.clear()
+	river_ends.clear()
 	_plan()
 	progress = 0.02
 	_fields()
@@ -477,6 +482,8 @@ func _lakes() -> void:
 				if m > 0.0 and floorf(levels[ck]) >= f:
 					cells.append([ck, m])
 				elif m > -0.25:
+					# Lower ground inside the radius counts too, so the water
+					# never hangs over a terrace edge.
 					rim = minf(rim, heights[ck])
 		var surface := minf(rim, heights[k]) - 0.3
 		for cell in cells:
@@ -549,7 +556,8 @@ func _rivers() -> void:
 		tries += 1
 		var c := Vector2(rng.randi_range(20, SIZE - 21), rng.randi_range(20, SIZE - 21))
 		var k := int(c.y) * SIZE + int(c.x)
-		if levels[k] < LEVELS * 0.45 or water_kind[k] != 0: continue
+		# Low islands: after many misses, start rivers lower down.
+		if levels[k] < LEVELS * (0.45 if tries < 150 else 0.2) or water_kind[k] != 0: continue
 		var far := true
 		for s in sources:
 			if s.distance_to(c) < 50.0 * FEAT: far = false
@@ -595,11 +603,17 @@ func _trace(start: Vector2, meander: FastNoiseLite) -> PackedVector2Array:
 func _cut_river(path: PackedVector2Array) -> void:
 	var surface := INF
 	var best := {}
+	var surf := PackedFloat32Array()
+	var last := path[path.size() - 1]
+	var end_k := int(last.y) * SIZE + int(last.x)
+	var into_lake := water_kind[end_k] == 2
 	for n in path.size():
 		var p := path[n]
 		# The water never runs uphill: where the ground rises the channel cuts
-		# deeper instead.
-		surface = minf(surface, _sample(heights, p) - 0.15)
+		# deeper instead. It never sinks below the sea, so the mouth meets it.
+		surface = maxf(minf(surface, _sample(heights, p) - 0.15), 0.0)
+		if into_lake and n == path.size() - 1: surface = minf(surface, water[end_k])
+		surf.append(surface)
 		var w := minf(1.6 + n * 0.02, 3.5 * FEAT)
 		for j in range(int(p.y - w) - 1, int(p.y + w) + 2):
 			for i in range(int(p.x - w) - 1, int(p.x + w) + 2):
@@ -616,6 +630,36 @@ func _cut_river(path: PackedVector2Array) -> void:
 		_lower(k, s - 0.15 - 0.45 * (1.0 - (d / w) * (d / w)))
 		water[k] = s if water_kind[k] != 3 else maxf(water[k], s)
 		water_kind[k] = 3
+	# Falls: each run of steep steps down the path becomes one fall.
+	var n := 1
+	while n < path.size():
+		if surf[n - 1] - surf[n] < 0.3:
+			n += 1
+			continue
+		var a := n - 1
+		while n < path.size() and surf[n - 1] - surf[n] >= 0.3: n += 1
+		var b := n - 1
+		var flow := (path[b] - path[a]).normalized()
+		if flow == Vector2.ZERO: continue
+		var w := minf(1.6 + a * 0.02, 3.5 * FEAT)
+		var top := path[a].lerp(path[b], 0.2)
+		var foot := path[a].lerp(path[b], 0.8)
+		falls.append([Vector3(top.x, surf[a], top.y), Vector3(foot.x, surf[b], foot.y), flow, w + 0.3])
+		# Cut the chute and plunge pool: no rock spur in front of the sheet,
+		# none poking through the foam.
+		var t0 := path[a]
+		var t1 := path[b] + flow * 2.5
+		var seg := t1 - t0
+		var reach := int(w + 2.0)
+		for j in range(int(minf(t0.y, t1.y)) - reach, int(maxf(t0.y, t1.y)) + reach + 1):
+			for i in range(int(minf(t0.x, t1.x)) - reach, int(maxf(t0.x, t1.x)) + reach + 1):
+				if i < 1 or j < 1 or i >= SIZE - 1 or j >= SIZE - 1: continue
+				var q := Vector2(i, j)
+				var t := clampf((q - t0).dot(seg) / seg.length_squared(), 0.0, 1.0)
+				if q.distance_to(t0 + seg * t) > w - 0.3 or water_kind[j * SIZE + i] != 3: continue
+				var line := surf[a] if t < 0.08 else surf[b]
+				_lower(j * SIZE + i, line - 0.6)
+	river_ends.append([last, into_lake])
 
 # --- Colour ---------------------------------------------------------------
 
@@ -902,14 +946,20 @@ func _sites() -> void:
 		if not found.is_empty(): sites[p[0]] = found[rng.randi() % found.size()]
 
 func _pick_spawn() -> void:
-	var best := INF
 	var main := centers[0] + Vector2(SIZE, SIZE) * 0.5
 	spawn = main
-	for j in range(4, SIZE - 4):
-		for i in range(4, SIZE - 4):
+	# Strict first; looser if the island has no such ground (an arc island
+	# fell back to its centre, inside the volcano's lava).
+	for pass_ in [[0.4, 0.9, 0.3], [0.3, 3.0, 0.6], [0.2, LEVELS, 1.2]]:
+		if _spawn_pass(main, pass_[0], pass_[1], pass_[2]): return
+
+func _spawn_pass(main: Vector2, lo: float, hi: float, tol: float) -> bool:
+	var best := INF
+	for j in range(8, SIZE - 8):
+		for i in range(8, SIZE - 8):
 			var k := j * SIZE + i
 			var h := levels[k]
-			if h < 0.4 or h > 0.9 or water_kind[k] != 0:
+			if h < lo or h > hi or water_kind[k] != 0 or heights[k] < 0.2:
 				continue
 			var d := Vector2(i, j).distance_to(main)
 			if d >= best: continue
@@ -918,11 +968,18 @@ func _pick_spawn() -> void:
 			for dj in range(-4, 5, 2):
 				for di in range(-4, 5, 2):
 					var kk := k + dj * SIZE + di
-					if absf(heights[kk] - heights[k]) > 0.3 or water_kind[kk] != 0:
+					if absf(heights[kk] - heights[k]) > tol or water_kind[kk] != 0:
 						flat = false
+			# Well clear of lava (the crater bowl round a pool).
+			if flat:
+				for dj in range(-40, 41, 8):
+					for di in range(-40, 41, 8):
+						var lk := clampi(j + dj, 0, SIZE - 1) * SIZE + clampi(i + di, 0, SIZE - 1)
+						if water_kind[lk] == 4: flat = false
 			if flat:
 				best = d
 				spawn = Vector2(i, j)
+	return best < INF
 
 ## Lowest of the four ground samples round a point: anything below this is
 ## under the island.

@@ -17,6 +17,14 @@ const LAYOUT := {
 ## Shown while a menu is open: just what closes or switches it.
 const MENU_ONLY := ["B", "Start", "Select", "Y", "L2", "R2"]
 
+## PC: no on-screen pad (mouse drag still turns the camera). Tests keep it.
+static var on_pc := not OS.has_feature("mobile") and OS.get_environment("PW3D_TEST") == ""
+const KEYS := {KEY_Q: "B", KEY_BACKSPACE: "B", KEY_P: "Y", KEY_M: "Select", KEY_F: "L2", KEY_I: "R2",
+	KEY_MINUS: "L1", KEY_EQUAL: "R1"}
+const JOY := {JOY_BUTTON_A: "A", JOY_BUTTON_B: "B", JOY_BUTTON_Y: "Y", JOY_BUTTON_BACK: "Select",
+	JOY_BUTTON_LEFT_SHOULDER: "L1", JOY_BUTTON_RIGHT_SHOULDER: "R1"}
+var trig := [false, false]
+
 var main: Node
 var value := Vector2.ZERO          # movement, -1..1
 var run := false                   # X held
@@ -46,6 +54,7 @@ func rect_of(n: String) -> Rect2:
 	return Rect2(Vector2(x, r.position.y * k), r.size * k)
 
 func _shown(n: String) -> bool:
+	if on_pc: return false
 	if main == null: return true
 	if main.battle != null and main.battle.active: return false
 	if main.debug != null and main.debug.is_open: return n in ["B", "Start"]
@@ -73,6 +82,21 @@ func _over(p: Vector2) -> bool:
 	return false
 
 func _input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and KEYS.has(e.physical_keycode):
+		_press(KEYS[e.physical_keycode])
+		return
+	if e is InputEventJoypadButton:
+		if e.button_index == JOY_BUTTON_X: run = e.pressed
+		elif e.pressed and e.button_index == JOY_BUTTON_START:
+			if main.debug.is_open: main.debug.toggle()
+			else: main.menu.toggle()
+		elif e.pressed and JOY.has(e.button_index): _press(JOY[e.button_index])
+		return
+	if e is InputEventJoypadMotion and e.axis in [JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+		var t := 0 if e.axis == JOY_AXIS_TRIGGER_LEFT else 1
+		if e.axis_value > 0.6 and not trig[t]: _press("L2" if t == 0 else "R2")
+		trig[t] = e.axis_value > 0.6
+		return
 	# Mouse events faked from touches must not reach buttons under the pad.
 	if e is InputEventMouse and e.device == InputEvent.DEVICE_ID_EMULATION:
 		if (e is InputEventMouseButton and _over(e.position)) or owners.size() > 0 and e is InputEventMouseMotion:

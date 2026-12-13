@@ -2,19 +2,10 @@ shader_type spatial;
 render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
 // Lakes and rivers in the painted build's river colours: clear teal-blue,
 // deeper in the middle, a caustic net near the banks, drifting light
-// dashes; falls stream white down steep faces.
+// dashes. Falls are their own sheets (falls.gdshader).
 
 uniform sampler2D ground : filter_linear, repeat_disable;
 uniform float size = 320.0;
-// The old game's animated falls tiles: 4 frames of 16 px, 1.5 m a tile.
-uniform sampler2D falls_tex : source_color, filter_nearest, repeat_enable;
-uniform sampler2D falls_top : source_color, filter_nearest, repeat_enable;
-uniform sampler2D falls_bottom : source_color, filter_nearest, repeat_enable;
-vec4 tile4(sampler2D t, vec2 uv, float speed) {
-	float f = mod(floor(TIME * speed), 4.0);
-	return texture(t, vec2((fract(uv.x) + f) / 4.0, fract(uv.y)));
-}
-
 // Bilinear by hand: float textures aren't filtered on every GPU, which drew
 // the depth bands as 1 m squares.
 float ground_h(vec2 w) {
@@ -28,8 +19,6 @@ float ground_h(vec2 w) {
 	return mix(mix(a, b, t.x), mix(d, e, t.x), t.y);
 }
 varying vec3 wpos;
-varying float foam;
-varying float crest_v;
 global uniform float daylight;
 
 const vec3 RIVER[6] = vec3[](vec3(0.604,0.847,0.839), vec3(0.455,0.769,0.816), vec3(0.345,0.659,0.784),
@@ -48,7 +37,7 @@ float soft_noise(vec2 p) {
 	return vnoise(a) * 0.65 + vnoise(b) * 0.35;
 }
 
-void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; foam = COLOR.r; crest_v = COLOR.g; }
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 
 void fragment() {
 	vec2 px = floor(wpos.xz * 16.0);
@@ -68,23 +57,8 @@ void fragment() {
 	float dash = floor((px.x + TIME * 6.0) / 22.0);
 	if (mod(px.y, 5.0) == 0.0 && hash(vec2(dash, row)) < 0.45 && fract((px.x + TIME * 6.0) / 22.0) < 0.2) col = mix(col, vec3(0.95, 1.0, 0.98), 0.35);
 	float a = mix(0.7, 0.92, d);
-	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
-	float steep = 1.0 - smoothstep(0.55, 0.85, abs(fn.y));
-	// Falls: the old falls tile, rolling down the face; its top tile on the
-	// lip; churned bottom tile where it lands.
-	vec2 tang = normalize(vec2(-fn.z, fn.x) + vec2(1e-4));
-	vec2 fuv = vec2(floor(dot(wpos.xz, tang) * 16.0 / 1.5) / 16.0, floor(-wpos.y * 16.0 / 1.5) / 16.0);
-	if (steep > 0.5) {
-		vec4 ft = crest_v > 0.5 ? tile4(falls_top, fuv, 6.0) : tile4(falls_tex, fuv, 6.0);
-		col = ft.rgb;
-		a = 0.96;
-	}
-	if (foam > 0.25 && steep <= 0.5) {
-		vec4 fb = tile4(falls_bottom, floor(wpos.xz * 16.0 / 1.5) / 16.0, 4.0);
-		col = mix(col, fb.rgb, step(0.5, foam + (bay - 0.5) * 0.4));
-		a = mix(a, 0.95, step(0.5, foam));
-	}
 	if (depth < 0.05) col = mix(col, vec3(0.85, 0.97, 0.95), 0.5);
 	ALBEDO = col * daylight;
-	ALPHA = a;
+	// At a river mouth the water meets the sea: fade into the sea's own colours.
+	ALPHA = a * smoothstep(0.04, 0.4, wpos.y);
 }

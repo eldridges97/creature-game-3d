@@ -79,7 +79,6 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 				if not map.has(c):
 					map[c] = verts.size()
 					var y: float = fw[c]
-					var foam := 0.0
 					var cx: int = c % s
 					var cy: int = c / s
 					if fw[c] <= IslandGen.NO_WATER + 1.0:
@@ -89,38 +88,80 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 						for d in [1, -1, s, -s, s + 1, s - 1, -s + 1, -s - 1]:
 							var q: int = c + d
 							if q >= 0 and q < fw.size(): top = maxf(top, fw[q])
+						# Never above the water either: a high bank hides the edge,
+						# and a dry corner on a cliff top made sawtooth spikes.
 						y = fh[c] - 0.1
-						if top > IslandGen.NO_WATER + 1.0: y = maxf(y, top - 0.3)
-					else:
-						# Foam where a fall lands: water well above, two steps off.
-						for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
-							var qx: int = cx + d.x
-							var qy: int = cy + d.y
-							if qx < 0 or qy < 0 or qx >= s or qy >= s: continue
-							foam = maxf(foam, clampf((fw[qy * s + qx] - y - 0.4) / 1.2, 0.0, 1.0))
-					# Crest: water two steps away drops well below this point.
-					var crest := 0.0
-					if fw[c] > IslandGen.NO_WATER + 1.0:
-						for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
-							var qx2: int = cx + d.x
-							var qy2: int = cy + d.y
-							if qx2 < 0 or qy2 < 0 or qx2 >= s or qy2 >= s: continue
-							var o: float = fw[qy2 * s + qx2]
-							if o > IslandGen.NO_WATER + 1.0 and y - o > 1.0: crest = 1.0
+						if top > IslandGen.NO_WATER + 1.0: y = clampf(y, top - 0.3, top)
 					verts.append(Vector3(cx * step, y, cy * step))
-					cols.append(Color(foam, crest, 0))
+					cols.append(Color(0, 0, 0))
 				ids.append(map[c])
-			# Split along the flatter diagonal, so the crest of a fall runs
-			# smoothly instead of in a sawtooth.
-			if absf(verts[ids[0]].y - verts[ids[3]].y) <= absf(verts[ids[1]].y - verts[ids[2]].y):
-				idx.append_array([ids[0], ids[1], ids[3], ids[0], ids[3], ids[2]])
-			else:
-				idx.append_array([ids[0], ids[1], ids[2], ids[1], ids[3], ids[2]])
+			# Split along the flatter diagonal. Steep water between wet points is
+			# a fall: left out here, drawn as its own sheet (falls_arrays).
+			var tris: Array = [[0, 1, 3], [0, 3, 2]] if absf(verts[ids[0]].y - verts[ids[3]].y) <= absf(verts[ids[1]].y - verts[ids[2]].y) else [[0, 1, 2], [1, 3, 2]]
+			for t in tris:
+				var ya: float = verts[ids[t[0]]].y
+				var yb: float = verts[ids[t[1]]].y
+				var yc: float = verts[ids[t[2]]].y
+				if maxf(ya, maxf(yb, yc)) - minf(ya, minf(yb, yc)) > 0.45: continue
+				idx.append_array([ids[t[0]], ids[t[1]], ids[t[2]]])
 	if idx.is_empty():
 		return []
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = idx
+	return arrays
+
+## Waterfalls: a curved sheet from the lip down to the pool (u across 0..1,
+## v metres from the top, UV2 = width and length in metres) and a foam pool
+## where it lands (COLOR.b = 1).
+static func falls_arrays(gen: IslandGen) -> Array:
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var uv2s := PackedVector2Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	for f in gen.falls:
+		var top: Vector3 = f[0]
+		var foot: Vector3 = f[1]
+		var flow: Vector2 = f[2]
+		var hw: float = f[3]
+		var d3 := Vector3(flow.x, 0, flow.y)
+		var side := Vector3(-flow.y, 0, flow.x)
+		# Profile: back over the lip, round the crest, down, out at the pool.
+		var prof := [top - d3 * 0.45 + Vector3(0, 0.03, 0), top + d3 * 0.05 + Vector3(0, -0.05, 0),
+			top + d3 * 0.22 + Vector3(0, -0.35, 0), foot + d3 * 0.25 + Vector3(0, 0.15, 0), foot + d3 * 0.4 + Vector3(0, -0.04, 0)]
+		var vs := [0.0]
+		for q in range(1, prof.size()): vs.append(vs[q - 1] + (prof[q] as Vector3).distance_to(prof[q - 1]))
+		var length: float = vs[vs.size() - 1]
+		var base := verts.size()
+		for q in prof.size():
+			for e in 2:
+				verts.append(prof[q] + side * hw * (e * 2 - 1))
+				uvs.append(Vector2(e, vs[q]))
+				uv2s.append(Vector2(hw * 2.0, length))
+				cols.append(Color(0, 0, 0))
+		for q in prof.size() - 1:
+			var a := base + q * 2
+			idx.append_array([a, a + 1, a + 3, a, a + 3, a + 2])
+		# Foam pool on the water below.
+		base = verts.size()
+		var pw := hw + 0.5
+		var pl := clampf((top.y - foot.y) * 0.5, 1.2, 3.0)
+		for q in 2:
+			for e in 2:
+				verts.append(foot + d3 * (0.35 + q * pl) + side * pw * (e * 2 - 1) + Vector3(0, 0.02, 0))
+				uvs.append(Vector2(e, q * pl))
+				uv2s.append(Vector2(pw * 2.0, pl))
+				cols.append(Color(0, 0, 1))
+		idx.append_array([base, base + 1, base + 3, base, base + 3, base + 2])
+	if idx.is_empty(): return []
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	return arrays

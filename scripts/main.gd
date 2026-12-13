@@ -84,7 +84,18 @@ var cave_cool := 0.0
 var cave_door := Vector3.ZERO
 
 func _ready() -> void:
-	Engine.max_fps = 60  # phones ran at 120 and heated up
+	if OS.has_feature("mobile"):
+		Engine.max_fps = 60  # phones ran at 120 and heated up
+	else:
+		# PC: full res, vsync to the monitor (165 Hz), physics at the same rate so walking is smooth.
+		Engine.max_fps = 0
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED)
+		get_viewport().scaling_3d_scale = 1.0
+		var hz := DisplayServer.screen_get_refresh_rate()
+		if hz > 0.0: Engine.physics_ticks_per_second = clampi(roundi(hz), 60, 240)
+		if Options.get_value("fullscreen") and OS.get_environment("PW3D_SHOT") == "" and OS.get_environment("PW3D_TEST") == "":
+			set_fullscreen.call_deferred(true)
+	if OS.get_environment("PW3D_ZOOM") != "": _set_zoom.call_deferred(float(OS.get_environment("PW3D_ZOOM")))
 	if OS.get_environment("PW3D_YAW") != "":
 		cam_yaw_to = deg_to_rad(float(OS.get_environment("PW3D_YAW")))
 		cam_yaw = cam_yaw_to
@@ -301,14 +312,26 @@ func _build_ui() -> void:
 
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.8
+const ZOOM_MAX_PC := 20.0   # PC can pull back to a whole-island view
 
 func _set_zoom(z: float) -> void:
-	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX)
+	zoom = clampf(z, ZOOM_MIN, ZOOM_MAX if OS.has_feature("mobile") else ZOOM_MAX_PC)
+
+## True (exclusive) fullscreen at the monitor's own resolution and refresh.
+func set_fullscreen(on: bool) -> void:
+	if OS.has_feature("mobile"): return
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)
+	Options.set_value("fullscreen", on)
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F11 or (event.keycode == KEY_ENTER and event.alt_pressed):
+			set_fullscreen(DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP: _set_zoom(zoom * 0.9)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _set_zoom(zoom * 1.1)
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP: _set_zoom(zoom / 1.15)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _set_zoom(zoom * 1.15)
 	elif event is InputEventMagnifyGesture:
 		_set_zoom(zoom / event.factor)
 
@@ -451,7 +474,7 @@ func _process(delta: float) -> void:
 		if cam_focus.distance_to(player.global_position) > 30.0: cam_focus = player.global_position
 		camera.global_position = cam_focus + off
 		camera.look_at(cam_focus + Vector3(0, 0.6, 0))
-		sun.directional_shadow_max_distance = 45.0 * maxf(1.0, zoom)
+		sun.directional_shadow_max_distance = 45.0 * clampf(zoom, 1.0, 4.0)
 	info.text = ("%d fps  gen %.1fs build %.1fs  %d MB   " % [Engine.get_frames_per_second(), gen_ms / 1000.0, build_ms / 1000.0, int(OS.get_static_memory_usage() / 1048576.0)] if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type.capitalize() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
@@ -519,9 +542,6 @@ func _build_world() -> void:
 	sea_mat.set_shader_parameter("ground", ground_tex)
 	var inland := ShaderMaterial.new()
 	inland.shader = load("res://shaders/water_inland.gdshader")
-	inland.set_shader_parameter("falls_tex", load("res://assets/water/falls1.png"))
-	inland.set_shader_parameter("falls_top", load("res://assets/water/falls1_top.png"))
-	inland.set_shader_parameter("falls_bottom", load("res://assets/water/falls1_bottom.png"))
 	inland.set_shader_parameter("ground", ground_tex)
 	inland.set_shader_parameter("size", float(IslandGen.SIZE))
 	for arrays in built_water:
@@ -534,6 +554,17 @@ func _build_world() -> void:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world_root.add_child(wmi)
 	built_water.clear()
+	var falls_arr := TerrainBuilder.falls_arrays(gen)
+	if not falls_arr.is_empty():
+		var fmesh := ArrayMesh.new()
+		fmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, falls_arr)
+		var fmi := MeshInstance3D.new()
+		fmi.mesh = fmesh
+		var fmat := ShaderMaterial.new()
+		fmat.shader = load("res://shaders/falls.gdshader")
+		fmi.material_override = fmat
+		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world_root.add_child(fmi)
 	var lava := ShaderMaterial.new()
 	lava.shader = load("res://shaders/lava.gdshader")
 	lava.set_shader_parameter("ground", ground_tex)
@@ -1087,26 +1118,43 @@ func _shot_run() -> void:
 	pad.value = Vector2.ZERO
 	for f in 40: await get_tree().process_frame
 	get_viewport().get_texture().get_image().save_png(prefix + "_cliff.png")
-	# A river: the steepest drop along any river cell (a waterfall if any).
-	var fall := Vector2(-1, -1)
-	var drop := 0.3
-	for k in s * s:
-		if gen.water_kind[k] != 3 or k + s >= s * s: continue
-		var dd := absf(gen.water[k] - gen.water[k + s]) if gen.water_kind[k + s] == 3 else 0.0
-		if dd > drop:
-			drop = dd
-			fall = Vector2(k % s, k / s)
-	if fall.x < 0:
-		for k in s * s:
-			if gen.water_kind[k] == 3:
-				fall = Vector2(k % s, k / s)
-				break
-	if fall.x >= 0:
-		player.global_position = Vector3(fall.x + 3, gen.height_at(fall.x + 3, fall.y + 4) + 0.2, fall.y + 4)
+	# Falls: the tallest, one into the sea, one onto a gentle drop.
+	print("TEST falls ", gen.falls.size(), " rivers ", gen.river_count, " lakes ", gen.lake_count, " ends ", gen.river_ends.size(), " river cells ", Array(gen.water_kind).count(3), " lake cells ", Array(gen.water_kind).count(2))
+	var picks := []
+	var by_drop := gen.falls.duplicate()
+	by_drop.sort_custom(func(x, y): return x[0].y - x[1].y > y[0].y - y[1].y)
+	if not by_drop.is_empty(): picks.append(["fall", by_drop[0]])
+	for f in by_drop:
+		if f[1].y < 0.05: picks.append(["fall_sea", f]); break
+	if by_drop.size() > 2: picks.append(["fall_small", by_drop[by_drop.size() / 2]])
+	for pk in picks:
+		var f: Array = pk[1]
+		var foot: Vector3 = f[1]
+		var flow: Vector2 = f[2]
+		var fat := Vector2(foot.x, foot.z) + flow * 5.0
+		player.global_position = Vector3(fat.x, gen.height_at(fat.x, fat.y) + 0.2, fat.y)
+		cam_yaw = atan2(flow.x, flow.y)
+		cam_yaw_to = cam_yaw
 		cam_focus = player.global_position
 		camera.global_position = cam_focus + cam_off()
-		for f in 30: await get_tree().process_frame
-		get_viewport().get_texture().get_image().save_png(prefix + "_river.png")
+		for fr in 30: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_" + pk[0] + ".png")
+		print("TEST ", pk[0], " drop ", snappedf(f[0].y - f[1].y, 0.1), " at ", Vector2i(fat))
+	# River mouths: one at the sea, one into a lake.
+	var mouths := {}
+	for e in gen.river_ends:
+		var key: String = "river_lake" if e[1] else "river_sea"
+		if not mouths.has(key): mouths[key] = e[0]
+	for key in mouths:
+		var m: Vector2 = mouths[key]
+		player.global_position = Vector3(m.x, gen.height_at(m.x, m.y) + 0.2, m.y + 6.0)
+		cam_focus = player.global_position
+		camera.global_position = cam_focus + cam_off()
+		for fr in 30: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_" + key + ".png")
+		print("TEST ", key, " at ", Vector2i(m))
+	cam_yaw = 0.0
+	cam_yaw_to = 0.0
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	set_process(false)
 	camera.global_position = Vector3(s * 0.5, 300, s * 0.5 + 260)
