@@ -516,7 +516,7 @@ func _process(delta: float) -> void:
 		camera.global_position = cam_focus + off
 		camera.look_at(cam_focus + Vector3(0, 0.6, 0))
 		sun.directional_shadow_max_distance = 45.0 * clampf(zoom, 1.0, 4.0)
-	info.text = ("%d fps  gen %.1fs build %.1fs  %d MB   " % [Engine.get_frames_per_second(), gen_ms / 1000.0, build_ms / 1000.0, int(OS.get_static_memory_usage() / 1048576.0)] if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type.capitalize() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
+	info.text = ("%d fps  gen %.1fs build %.1fs  %d MB   " % [Engine.get_frames_per_second(), gen_ms / 1000.0, build_ms / 1000.0, int(OS.get_static_memory_usage() / 1048576.0)] if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type_name() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
 		var span: float = minf(MINI_SPANS[mini_zoom], IslandGen.SIZE)

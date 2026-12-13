@@ -43,6 +43,13 @@ static var objects: Array = []
 static var shapes := {}
 const SEASONAL := ["tree_large1_oak1", "tree_large1_oak2", "tree_oak1", "tree_large1_birch1", "tree_birch1",
 	"tree_large1_maple1", "maple_tree1", "bush2_color", "tall_tuft", "stump_mossy1", "swamp_tree10", "swamp_willowtree1"]
+const MUSHROOM_GROVE := [["mushroom_giant1", 0.02, true], ["mushroom_cluster1", 0.04, false], ["mushroom_redcap1", 0.05, false],
+	["grass_mushroom1", 0.05, false], ["stump_mossy1", 0.006, true]]
+const BAMBOO_GROVE := [["bamboo1", 0.14, true]]
+const MAPLE_GROVE := [["tree_large1_maple1", 0.025, true], ["maple_tree1", 0.02, true]]
+const FLOWER_MEADOW := [["flower", 0.16, false], ["petals_flower1", 0.03, false]]
+const BERRY_TREES := ["berrytree_cheri1", "berrytree_pecha1", "berrytree_persim1", "berrytree_rawst1",
+	"berrytree_aspear1", "berrytree_chesto1", "berrytree_lum1"]
 const TALL_GRASS := {G.MEADOW: 0.25, G.TALL: 0.35, G.SAVANNA: 0.3, G.ALPINE: 0.15, G.TAIGA: 0.15, G.SWAMP_GRASS: 0.3}
 
 static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
@@ -101,6 +108,18 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 				rules = [["blossom_tree1", 0.02, true], ["petals_flower1", 0.03, false]]
 			if g == G.SAND and gen.moist[k] > 0.7 and gen.temp[k] > 0.55:
 				rules = [["mangrove_tree1", 0.02, true]]
+			match gen.pocket[k]:
+				IslandGen.POCKET.MUSHROOM: rules = MUSHROOM_GROVE
+				IslandGen.POCKET.BAMBOO: rules = BAMBOO_GROVE
+				IslandGen.POCKET.MAPLE: rules = MAPLE_GROVE
+				IslandGen.POCKET.MEADOW: rules = FLOWER_MEADOW
+				IslandGen.POCKET.ORCHARD:
+					# Rows of berry trees, room to walk between.
+					rules = []
+					if i % 4 == 0 and j % 4 == 0:
+						_add(spots, BERRY_TREES[absi(i * 7 + j * 13) % BERRY_TREES.size()], Vector3(i + 0.5, gen.height_at(i + 0.5, j + 0.5), j + 0.5))
+						solid.append(p)
+						continue
 			var roll := rng.randf()
 			var placed := false
 			for r in rules:

@@ -121,6 +121,8 @@ func _spawn(p: Vector3) -> void:
 			var routes: Array = ROUTES.get(g, ["meadow1"])
 			route = routes[rng.randi() % routes.size()]
 			if g == 4 and main.gen.temp[k] > 0.66: route = ["deep_forest", "bamboo_grove1", "mushroom_forest1"][rng.randi() % 3]
+			var pk: int = main.gen.pocket[k]
+			if pk > 0: route = ["", "mushroom_forest1", "bamboo_grove1", "maple1", "orchard1", "meadow1"][pk]
 		var pool: Array = SourceRouteData.ALLOWED_POKEMON.get(route, []).duplicate()
 		pool.append_array(SourceRouteData.EXTRA_POKEMON.get(route, []))
 		var night: bool = main.clock.is_night()

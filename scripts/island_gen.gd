@@ -19,7 +19,11 @@ const NO_WATER := -1000.0
 
 const TYPES := ["classic", "volcanic", "frozen", "desert", "jungle", "lakeland",
 	"archipelago", "isles", "twin", "hotspot", "arc", "atoll", "caldera",
-	"fjordland", "karst", "barrier"]
+	"fjordland", "karst", "barrier",
+	# Combined: the first part's landmass with the second part's features.
+	"archipelago+atoll", "arc+karst", "isles+karst", "jungle+karst", "hotspot+atoll",
+	"archipelago+volcanic", "frozen+fjordland", "desert+barrier", "twin+volcanic",
+	"lakeland+fjordland", "classic+barrier", "isles+atoll"]
 const TEMP_BIAS := {"frozen": -0.35, "desert": 0.20, "jungle": 0.15, "volcanic": 0.10,
 	"hotspot": 0.12, "arc": -0.22, "atoll": 0.20, "fjordland": -0.30, "karst": 0.15}
 const MOIST_BIAS := {"desert": -0.15, "jungle": 0.20, "lakeland": 0.15, "volcanic": -0.05,
@@ -37,6 +41,8 @@ var _edge_m: FastNoiseLite
 var steps := PackedByteArray()          # levels per cliff, per cell (see _terrace)
 var progress := 0.0                   # 0..0.85 while generating (read by the loading screen)
 var type := "classic"
+var parts := PackedStringArray(["classic"])   # a combined type's pieces
+var base := "classic"                         # the piece that sets the landmass
 var rng := RandomNumberGenerator.new()
 # Coarse grid (collision, climate, water), SIZE * SIZE.
 var levels := PackedFloat32Array()    # raw height in levels
@@ -50,6 +56,12 @@ var tide := 0.0                       # sea level now (main moves it)
 var colors := PackedColorArray()
 var ground_id := PackedByteArray()    # painted ground art layer (assets/ground)
 var strip_id := PackedByteArray()     # cliff strip row (assets/cliff_strips.png)
+## Forest and meadow pockets (old game's): 0 none, see POCKET.
+var pocket := PackedByteArray()
+var tower := PackedByteArray()   # 1 where a karst tower was raised
+enum POCKET { NONE, MUSHROOM, BAMBOO, MAPLE, ORCHARD, MEADOW }
+const POCKETS := {POCKET.MEADOW: 3, POCKET.MUSHROOM: 2, POCKET.BAMBOO: 2, POCKET.ORCHARD: 2, POCKET.MAPLE: 2}
+const POCKETS_BY_TYPE := {"jungle": {POCKET.BAMBOO: 3, POCKET.MUSHROOM: 3}, "lakeland": {POCKET.MUSHROOM: 3}}
 var temp := PackedFloat32Array()
 var moist := PackedFloat32Array()
 # Render grid, FINE samples per metre.
@@ -86,6 +98,8 @@ func generate(new_seed: int, new_type := "") -> void:
 	seed_value = new_seed
 	rng.seed = new_seed
 	type = new_type if new_type != "" else TYPES[rng.randi() % TYPES.size()]
+	parts = type.split("+")
+	base = parts[0]
 	var n := SIZE * SIZE
 	levels.resize(n); grads.resize(n); heights.resize(n); carve.resize(n)
 	water.resize(n); temp.resize(n); moist.resize(n); colors.resize(n)
@@ -99,10 +113,11 @@ func generate(new_seed: int, new_type := "") -> void:
 	progress = 0.02
 	_fields()
 	progress = 0.25
-	match type:
-		"fjordland": _fjords()
-		"karst": _karst_towers()
-		"barrier": _barrier_islands()
+	for part in parts:
+		match part:
+			"fjordland": _fjords()
+			"karst": _karst_towers()
+			"barrier": _barrier_islands()
 	_mesas()
 	_valleys()
 	_terrace()
@@ -129,6 +144,9 @@ func generate(new_seed: int, new_type := "") -> void:
 	_paint()
 	progress = 0.52
 	_ground()
+	_glaciers()
+	_mudflats()
+	_pockets()
 	progress = 0.60
 	_fine()
 	progress = 0.80
@@ -140,11 +158,35 @@ func generate(new_seed: int, new_type := "") -> void:
 
 # --- Landmass plans -------------------------------------------------------
 
+## True if the island is this type or combines it.
+func has(t: String) -> bool:
+	return t in parts
+
+func is_volcanic() -> bool:
+	return has("volcanic") or has("hotspot") or has("arc")
+
+## Name to show: "Archipelago & Atoll".
+func type_name() -> String:
+	var names := PackedStringArray()
+	for part in parts: names.append(part.capitalize())
+	return " & ".join(names)
+
+## Sum of a per-type table over the pieces (biases), or the largest (counts).
+func _sum(table: Dictionary) -> float:
+	var t := 0.0
+	for part in parts: t += float(table.get(part, 0.0))
+	return t
+
+func _most(table: Dictionary, fallback: float) -> float:
+	var t := -INF
+	for part in parts: t = maxf(t, float(table.get(part, fallback)))
+	return t
+
 func _plan() -> void:
 	var s := float(SIZE)
 	centers.clear(); radii.clear(); bumps.clear()
-	var bump := 0.9 if type in ["volcanic", "hotspot", "arc"] else 0.35
-	match type:
+	var bump := 0.9 if base in ["volcanic", "hotspot", "arc"] else 0.35
+	match base:
 		"archipelago":
 			_scatter(rng.randi_range(6, 9), s * 0.06, s * 0.12, s * 0.36)
 		"isles":
@@ -176,6 +218,11 @@ func _plan() -> void:
 			_add(Vector2.ZERO, s * 0.28, bump)
 		_:
 			_add(Vector2.ZERO, s * 0.36, bump)
+	# A volcanic second piece: the biggest island (or two) grows a volcano.
+	if is_volcanic() and not base in ["volcanic", "hotspot", "arc"]:
+		var order := range(centers.size())
+		order.sort_custom(func(a, b): return radii[a] > radii[b])
+		for o in order.slice(0, 2 if centers.size() > 3 else 1): bumps[o] = 0.9
 
 func _add(c: Vector2, r: float, b: float) -> void:
 	centers.append(c); radii.append(r); bumps.append(b)
@@ -214,9 +261,9 @@ func _fields() -> void:
 		warm_dir = climate_axis
 		dry_dir = -climate_axis
 		pull = 0.40
-	var amplitude := 0.55 if type == "volcanic" else 0.45
-	var tb: float = TEMP_BIAS.get(type, 0.0)
-	var mb: float = MOIST_BIAS.get(type, 0.0)
+	var amplitude := 0.55 if has("volcanic") else 0.45
+	var tb := _sum(TEMP_BIAS)
+	var mb := _sum(MOIST_BIAS)
 	var half := SIZE * 0.5
 	var warp := r_mean * (0.30 if centers.size() == 1 else 0.20)
 	var breach := rng.randf() * TAU
@@ -229,9 +276,9 @@ func _fields() -> void:
 			var e := height_noise.get_noise_2d(wx, wy)
 			var k := j * SIZE + i
 			var h: float
-			if type == "atoll":
+			if base == "atoll":
 				h = _atoll(Vector2(wx, wy), radii[0], e, gap_noise)
-			elif type == "caldera":
+			elif base == "caldera":
 				h = _caldera(Vector2(wx, wy), radii[0], e, breach)
 			else:
 				var q := INF
@@ -247,6 +294,12 @@ func _fields() -> void:
 				# not swallow them.
 				var small := clampf(1.0 - radii[nearest] / (SIZE * 0.3), 0.0, 1.0)
 				h = 0.6 * shape + amplitude * (1.0 - 0.4 * small) * e - 0.15 + 0.12 * small + bumps[nearest] * core * core
+				# An atoll second piece: a reef ring of islets round the lot,
+				# with a shallow lagoon inside.
+				if has("atoll"):
+					var ring := _atoll(Vector2(wx, wy), SIZE * 0.42, e, gap_noise)
+					if ring > 0.0: h = maxf(h, ring)
+					elif ring > -0.06 and h < 0.0: h = maxf(h, -0.12)
 			levels[k] = h * LEVELS
 			moist[k] = clampf(0.5 + 0.55 * moist_noise.get_noise_2d(x, y) + 0.22 * (x * dry_dir.x + y * dry_dir.y) / r_all + mb, 0.0, 1.0)
 			temp[k] = clampf(0.5 + 0.45 * temp_noise.get_noise_2d(x, y) + pull * (x * warm_dir.x + y * warm_dir.y) / r_all + tb, 0.0, 1.0)
@@ -300,6 +353,14 @@ func _fjords() -> void:
 
 ## Karst: steep limestone towers, many standing in the sea.
 func _karst_towers() -> void:
+	var before := levels.duplicate()
+	tower.resize(SIZE * SIZE)
+	tower.fill(0)
+	_karst_raise()
+	for k in SIZE * SIZE:
+		if levels[k] > before[k] + 0.5 * LV: tower[k] = 1
+
+func _karst_raise() -> void:
 	var count := int(rng.randi_range(30, 45) * W * W)
 	var rough := _noise(15, 1.0 / 9.0, 3)
 	for t in count:
@@ -314,7 +375,7 @@ func _karst_towers() -> void:
 ## Mesas and buttes: flat-topped rock with sheer, ragged sides on dry, warm
 ## ground (many on desert islands, a few anywhere it is dry).
 func _mesas() -> void:
-	var want := int(round((6.0 if type == "desert" else 1.5) * W * W))
+	var want := int(round((6.0 if has("desert") else 1.5) * W * W))
 	var rough := _noise(16, 1.0 / 22.0, 3)
 	var placed := 0
 	for n in 600:
@@ -447,7 +508,7 @@ func _lower(k: int, y: float) -> void:
 ## Lakes sit in a terrace: the water is a little below the rim, the bed
 ## deepens towards the middle.
 func _lakes() -> void:
-	var want: int = int(round(LAKES.get(type, 0) * W))
+	var want: int = int(round(_most(LAKES, 0) * W))
 	var lake_noise := _noise(8, 1.0 / (9.0 * FEAT), 2)
 	var seeds: Array[Vector2i] = []
 	var tries := 0
@@ -463,7 +524,7 @@ func _lakes() -> void:
 			if Vector2(s).distance_to(Vector2(c)) < (45.0 + 40.0 * FEAT) * W * 0.5: far = false
 		if not far: continue
 		# The whole basin must stay on this terrace and away from the sea.
-		var r := rng.randf_range(6.0, 12.0) * FEAT * (1.3 if type == "lakeland" else 1.0)
+		var r := rng.randf_range(6.0, 12.0) * FEAT * (1.3 if has("lakeland") else 1.0)
 		var f := floorf(lv)
 		var ok := true
 		for a in 16:
@@ -502,7 +563,7 @@ func _lakes() -> void:
 
 ## Volcanoes hold a pool of lava in the summit, a little below the rim.
 func _lava() -> void:
-	if not type in ["volcanic", "hotspot", "arc"]: return
+	if not is_volcanic(): return
 	var wob := _noise(13, 1.0 / 6.0, 2)
 	var half := SIZE * 0.5
 	for c in centers.size():
@@ -552,7 +613,7 @@ func _lava() -> void:
 ## Rivers run downhill from the high ground to a lake or the sea, cutting a
 ## channel; where they drop off a terrace, the water pours down the face.
 func _rivers() -> void:
-	var want: int = int(round(RIVERS.get(type, 1) * W))
+	var want: int = int(round(_most(RIVERS, 1) * W))
 	var meander := _noise(9, 1.0 / 18.0, 1)
 	var sources: Array[Vector2] = []
 	var tries := 0
@@ -806,9 +867,9 @@ func _paint() -> void:
 		col = col.lerp(DESERT, smoothstep(0.58, 0.70, t) * (1.0 - smoothstep(0.30, 0.40, m)))
 		col = col.lerp(TUNDRA, 1.0 - smoothstep(0.22, 0.32, t))
 		col = col.lerp(SNOW, 1.0 - smoothstep(0.10, 0.18, t))
-		if type in ["volcanic", "hotspot", "arc"]:
+		if is_volcanic():
 			col = col.lerp(ASH, smoothstep(4.0 * LV, 6.0 * LV, h))
-		if type == "atoll":
+		if base == "atoll":
 			col = col.lerp(SAND, 0.55)
 		col = col.lerp(SAND, 1.0 - smoothstep(0.15, 0.30, h))
 		if carve[k] > 0.05:
@@ -829,7 +890,7 @@ func _ground() -> void:
 	ground_id.resize(SIZE * SIZE)
 	strip_id.resize(SIZE * SIZE)
 	var patch := _noise(11, 1.0 / 9.0, 2)
-	var volcanic := type in ["volcanic", "hotspot", "arc"]
+	var volcanic := is_volcanic()
 	# Haunted woods: a few dark patches inside the forest.
 	var haunt := _noise(12, 1.0 / 40.0, 2)
 	# Cliff rock is picked by the highest ground nearby (8 m blocks, spread
@@ -864,7 +925,7 @@ func _ground() -> void:
 			elif water_kind[k] >= 2 or carve[k] > 0.3:
 				g = G.MUDFLAT
 			elif h < 0.3:
-				g = G.SNOW if t < 0.18 else (G.SALT if type == "desert" and n > 0.3 else G.SAND)
+				g = G.SNOW if t < 0.18 else (G.SALT if has("desert") and n > 0.3 else G.SAND)
 			elif volcanic and h > LEVELS * 0.85:
 				# Crater rim: warm rock and ash even on a cold island.
 				g = G.VOLCANO if n > -0.2 else G.ASH
@@ -893,7 +954,7 @@ func _ground() -> void:
 				g = G.HAUNTED if haunt.get_noise_2d(i, j) > 0.5 and t < 0.55 else G.TALL
 			elif n > 0.62:
 				g = G.DIRT
-			if type == "karst" and h > 2.0 * LV: g = G.FLOOR
+			if has("karst") and h > 2.0 * LV and tower[k] == 1: g = G.FLOOR
 			ground_id[k] = g
 			# Cliff rock from the smooth climate only (no patch noise), so one
 			# face keeps one rock instead of alternating stripes of two.
@@ -905,7 +966,7 @@ func _ground() -> void:
 			if water_kind[k] != 0: s = 0
 			elif volcanic and h > LEVELS * 0.6: s = 6
 			elif t0 < 0.16: s = 3
-			elif type == "karst" and h > 2.0 * LV: s = 7
+			elif has("karst") and h > 2.0 * LV and tower[k] == 1: s = 7
 			elif t0 > 0.55 and m0 < 0.42 and h > LEVELS * 0.45: s = 5
 			elif h > LEVELS * 0.6 or t0 < 0.27: s = 7
 			elif t0 > 0.6 and m0 < 0.36: s = 5 if h > 1.6 * LV else 1
@@ -913,6 +974,122 @@ func _ground() -> void:
 			elif m0 > 0.74 and h < 1.6 * LV: s = 2
 			if s == 0 and h < 1.6 * LV and _near_sea(i, j): s = 4
 			strip_id[k] = s
+
+## Glaciers (old game's): on cold islands, two or three tongues of blue
+## ice flowing from the snowy heights down to the sea.
+func _glaciers() -> void:
+	var cold := 0
+	for k in range(0, SIZE * SIZE, 97):
+		if ground_id[k] == G.SNOW or ground_id[k] == G.ICE: cold += 1
+	if cold < 60: return
+	var want := 3 if has("frozen") else 2
+	var made := 0
+	for n in 400:
+		if made >= want: break
+		var c := Vector2i(rng.randi_range(40, SIZE - 41), rng.randi_range(40, SIZE - 41))
+		var k := c.y * SIZE + c.x
+		if ground_id[k] != G.SNOW or levels[k] < LEVELS * 0.4: continue
+		# Flow outward from the island's middle, bending downhill, to the sea.
+		var mid := Vector2(SIZE, SIZE) * 0.5
+		var best_c := 0
+		for ci in centers.size():
+			if (Vector2(c) - mid).distance_to(centers[ci]) < (Vector2(c) - mid).distance_to(centers[best_c]): best_c = ci
+		var dir := ((Vector2(c) - mid) - centers[best_c]).normalized()
+		if dir == Vector2.ZERO: dir = Vector2.RIGHT
+		var path: Array[Vector2i] = [c]
+		var fp := Vector2(c)
+		var reached := false
+		for step in 700:
+			var here := Vector2i(fp)
+			var gx := levels[here.y * SIZE + mini(here.x + 2, SIZE - 1)] - levels[here.y * SIZE + maxi(here.x - 2, 0)]
+			var gy := levels[mini(here.y + 2, SIZE - 1) * SIZE + here.x] - levels[maxi(here.y - 2, 0) * SIZE + here.x]
+			var down := -Vector2(gx, gy)
+			if down.length() > 0.001: dir = (dir * 0.85 + down.normalized() * 0.15).normalized()
+			fp += dir
+			if fp.x < 3 or fp.y < 3 or fp.x > SIZE - 4 or fp.y > SIZE - 4: break
+			path.append(Vector2i(fp))
+			if levels[int(fp.y) * SIZE + int(fp.x)] < 0.0:
+				reached = true
+				break
+		if not reached or path.size() < 25: continue
+		var wide := rng.randf_range(3.0, 6.0) * W
+		var wob := rng.randf() * 10.0
+		for idx in path.size():
+			var q := path[idx]
+			var w := wide * (0.55 + 0.45 * sin(PI * float(idx) / path.size())) * (1.0 + 0.2 * sin(idx * 0.3 + wob))
+			for j in range(maxi(0, int(q.y - w)), mini(SIZE, int(q.y + w) + 1)):
+				for i in range(maxi(0, int(q.x - w)), mini(SIZE, int(q.x + w) + 1)):
+					if Vector2(i, j).distance_to(Vector2(q)) > w: continue
+					var kk := j * SIZE + i
+					if water_kind[kk] == 0: ground_id[kk] = G.ICE
+		made += 1
+
+## Tidal mudflats (old game's): one or two wide beaches turned to wet mud.
+func _mudflats() -> void:
+	if has("frozen") or has("desert"): return
+	var made := 0
+	for n in 300:
+		if made >= 2: break
+		var c := Vector2i(rng.randi_range(30, SIZE - 31), rng.randi_range(30, SIZE - 31))
+		var k := c.y * SIZE + c.x
+		if ground_id[k] != G.SAND or water_kind[k] != 0 or not _near_sea(c.x, c.y): continue
+		var r := rng.randf_range(10.0, 16.0) * W
+		var sand := 0
+		for d in [Vector2i(8, 0), Vector2i(-8, 0), Vector2i(0, 8), Vector2i(0, -8)]:
+			var q: Vector2i = c + d
+			if ground_id[q.y * SIZE + q.x] == G.SAND: sand += 1
+		if sand < 2: continue
+		var edge := _noise(30 + made, 1.0 / 7.0, 2)
+		for j in range(maxi(0, int(c.y - r * 1.4)), mini(SIZE, int(c.y + r * 1.4) + 1)):
+			for i in range(maxi(0, int(c.x - r * 1.4)), mini(SIZE, int(c.x + r * 1.4) + 1)):
+				var kk := j * SIZE + i
+				if ground_id[kk] != G.SAND or water_kind[kk] != 0: continue
+				if Vector2(i, j).distance_to(Vector2(c)) < r * (1.0 + 0.4 * edge.get_noise_2d(i, j)):
+					ground_id[kk] = G.MUDFLAT
+		made += 1
+
+## Pockets (old game's): small groves and meadows inside green ground.
+## Mushroom groves and bamboo want deep forest; maples, berry orchards and
+## flower meadows want open green. Kinds take turns, kept apart.
+func _pockets() -> void:
+	pocket.resize(SIZE * SIZE)
+	pocket.fill(0)
+	if has("frozen"): return
+	var counts := POCKETS.duplicate()
+	for part in parts: counts.merge(POCKETS_BY_TYPE.get(part, {}), true)
+	var scale := W * W
+	for kind in counts: counts[kind] = int(round(counts[kind] * scale))
+	var placed: Array[Vector2] = []
+	var edge := _noise(40, 1.0 / 8.0, 2)
+	var spacing := 30.0 * W
+	var progressed := true
+	while progressed:
+		progressed = false
+		for kind in counts:
+			if counts[kind] <= 0: continue
+			for n in 120:
+				var c := Vector2(rng.randi_range(40, SIZE - 41), rng.randi_range(40, SIZE - 41))
+				var k := int(c.y) * SIZE + int(c.x)
+				var g := ground_id[k]
+				var deep: bool = kind == POCKET.MUSHROOM or kind == POCKET.BAMBOO
+				if deep and g != G.TALL: continue
+				if not deep and g != G.MEADOW: continue
+				if kind == POCKET.BAMBOO and temp[k] < 0.5: continue
+				var near := false
+				for q in placed:
+					if q.distance_to(c) < spacing: near = true; break
+				if near: continue
+				var r := rng.randf_range(9.0, 14.0)
+				for j in range(int(c.y - r * 1.5), int(c.y + r * 1.5) + 1):
+					for i in range(int(c.x - r * 1.5), int(c.x + r * 1.5) + 1):
+						var kk := j * SIZE + i
+						if water_kind[kk] != 0 or ground_id[kk] != g: continue
+						if Vector2(i, j).distance_to(c) < r * (1.0 + 0.35 * edge.get_noise_2d(i, j)):
+							pocket[kk] = kind
+				placed.append(c)
+				counts[kind] -= 1
+				progressed = true
+				break
 
 func _near_sea(i: int, j: int) -> bool:
 	for d in [Vector2i(6, 0), Vector2i(-6, 0), Vector2i(0, 6), Vector2i(0, -6)]:
