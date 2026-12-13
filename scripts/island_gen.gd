@@ -81,6 +81,10 @@ var caves: Array[Vector2i] = []
 var cave_dirs: Array[Vector2i] = []      # each mouth faces this way (out of the cliff)
 var cave_kinds: Array[int] = []          # Cave.KIND per mouth
 var cave_sys: Array[int] = []            # mouths with the same id share one cave
+var cave_tops: Array[float] = []         # cliff height above each mouth
+var cave_ground: Array[bool] = []        # true: a ramp down into flat ground, not a cliff mouth
+const RAMP := 2.2                        # how far a ground entrance goes down
+const RAMP_LEN := 3.8
 var sites := {}                   # landmark name -> centre cell   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
 ## Waterfalls: [top centre Vector3, bottom centre Vector3, flow Vector2, half width].
@@ -1351,6 +1355,8 @@ func _caves() -> void:
 	cave_dirs.clear()
 	cave_kinds.clear()
 	cave_sys.clear()
+	cave_tops.clear()
+	cave_ground.clear()
 	var face := {}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value + 404
@@ -1370,6 +1376,8 @@ func _caves() -> void:
 				var sk: int = d.x * SIZE + d.y
 				if water_kind[k + dk] != 0: continue
 				if absf(heights[k + sk] - h) > 0.3 or absf(heights[k - sk] - h) > 0.3 or absf(heights[k + dk] - h) > 0.3: continue
+				# Reachable: gentle ground for a few metres out front.
+				if absf(heights[k + 2 * dk] - h) > 0.45 or absf(heights[k + 3 * dk] - h) > 0.8 or water_kind[k + 2 * dk] != 0: continue
 				if heights[k - 2 * dk] - h < need or heights[k - 2 * dk + sk] - h < need or heights[k - 2 * dk - sk] - h < need or heights[k - 3 * dk] - h < need: continue
 				picks.append(Vector2i(i, j))
 				face[Vector2i(i, j)] = d
@@ -1392,7 +1400,35 @@ func _caves() -> void:
 		if ok:
 			caves.append(p)
 			cave_dirs.append(face[p])
-		if caves.size() >= 4: break
+			cave_ground.append(false)
+		if caves.size() >= 3: break
+	# One ground entrance: a ramp down into open flat dry ground.
+	var flat: Array[Vector2i] = []
+	for j in range(12, SIZE - 12, 4):
+		for i in range(12, SIZE - 12, 4):
+			var k := j * SIZE + i
+			if water_kind[k] != 0 or heights[k] < 1.0: continue
+			if ground_id[k] in [G.SAND, G.SWAMP_MUD, G.SWAMP_GRASS, G.MUDFLAT, G.SALT, G.ICE, G.PATH]: continue
+			var ok := true
+			for dj in range(-6, 7, 2):
+				for di in range(-6, 7, 2):
+					var q := (j + dj) * SIZE + i + di
+					if water_kind[q] != 0 or absf(heights[q] - heights[k]) > 0.3: ok = false
+			if ok: flat.append(Vector2i(i, j))
+	for n in range(flat.size() - 1, 0, -1):
+		var m := rng.randi_range(0, n)
+		var t = flat[n]
+		flat[n] = flat[m]
+		flat[m] = t
+	for p in flat:
+		var ok := true
+		for c in caves:
+			if c.distance_to(p) < 70: ok = false
+		if not ok: continue
+		caves.append(p)
+		cave_dirs.append([Vector2i(0, 1), Vector2i(0, 1), Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, -1)][rng.randi() % 5])
+		cave_ground.append(true)
+		break
 	# Kinds: sea caves by the sea, then deep or crystal caves now and then.
 	for c in caves:
 		var sea := false
@@ -1414,6 +1450,60 @@ func _caves() -> void:
 		if cave_kinds[pair.y] == Cave.KIND.SEA: cave_kinds[pair.x] = Cave.KIND.SEA
 		cave_kinds[pair.y] = cave_kinds[pair.x]
 
+	_mouths()
+
+## Cut a passage into the cliff behind each mouth, floor level with the
+## ground outside, so the cave opens into the rock (main roofs it over).
+func _mouths() -> void:
+	for n in caves.size():
+		var c := Vector2(caves[n]) + Vector2(0.5, 0.5)
+		var d := Vector2(cave_dirs[n])
+		var side := Vector2(-d.y, d.x)
+		var h := heights[caves[n].y * SIZE + caves[n].x]
+		# The cliff top just behind the face (the lower of two samples, so
+		# the roof never stands proud of it).
+		var top := INF
+		for t in [2, 3]:
+			var q: Vector2i = caves[n] - cave_dirs[n] * int(t)
+			top = minf(top, heights[q.y * SIZE + q.x])
+		if cave_ground[n]: top = h
+		cave_tops.append(top)
+		# Worn floor: grass wears to earth, snow to bare rock; sand, earth
+		# and rock stay as they are. The shader dithers the edge into the
+		# ground around, as with any border.
+		var wear := {G.MEADOW: G.DIRT, G.TALL: G.DIRT, G.SAVANNA: G.DIRT, G.ALPINE: G.DIRT, G.TAIGA: G.DIRT,
+			G.HAUNTED: G.DIRT, G.SWAMP_GRASS: G.SWAMP_MUD, G.SNOW: G.FLOOR}
+		# Ground entrance: the ramp, short of the arch (its roof shows the
+		# ground above). Cliff mouth: a worn patch on the way in (the cells
+		# further in also hold the cliff top).
+		var t_a := 0.0 if cave_ground[n] else -2.5
+		var t_b := RAMP_LEN - 0.6 if cave_ground[n] else 0.4
+		for cj in range(caves[n].y - 7, caves[n].y + 8):
+			for ci in range(caves[n].x - 7, caves[n].x + 8):
+				var v := Vector2(ci + 0.5, cj + 0.5) - c
+				var t := -v.dot(d)
+				if t < t_a or t > t_b or absf(v.dot(side)) > 1.3: continue
+				var gk := cj * SIZE + ci
+				if wear.has(ground_id[gk]): ground_id[gk] = wear[ground_id[gk]]
+		var f0 := Vector2i(((c - Vector2(6, 6)) * FINE).floor())
+		for fj in range(f0.y, f0.y + 12 * FINE + 1):
+			for fi in range(f0.x, f0.x + 12 * FINE + 1):
+				if fi < 0 or fj < 0 or fi >= FS or fj >= FS: continue
+				var v := Vector2(fi, fj) / float(FINE) - c
+				var t := -v.dot(d)
+				var s := absf(v.dot(side))
+				var k := fj * FS + fi
+				if cave_ground[n]:
+					# A ramp down to the opening, rock either side.
+					var u := clampf((t + 0.5) / (RAMP_LEN - 0.2), 0.0, 1.0)
+					var y := h - RAMP * lerpf(u, u * u * (3.0 - 2.0 * u), 0.5)
+					# Runs on under the arch (main roofs it) so the opening stays open.
+					var wg := (1.0 - smoothstep(1.0, 1.5, s)) * (1.0 - smoothstep(RAMP_LEN + 1.6, RAMP_LEN + 1.9, t))
+					if wg > 0.0: fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], y, wg))
+					continue
+				var w := (1.0 - smoothstep(0.85, 1.35, s)) * (1.0 - smoothstep(2.4, 2.9, t)) * smoothstep(-0.6, 0.0, t)
+				if w > 0.0: fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], h, w))
+
 ## Mouths sharing cave n's cave, in exit order (n's own among them).
 func cave_members(n: int) -> Array[int]:
 	var out: Array[int] = []
@@ -1426,11 +1516,16 @@ func cave_spots(n: int) -> Array:
 	var c := Vector2(caves[n]) + Vector2(0.5, 0.5)
 	var d := Vector2(cave_dirs[n])
 	var y := heights[caves[n].y * SIZE + caves[n].x]
-	return [Vector3(c.x - d.x * 0.4, y, c.y - d.y * 0.4), Vector2(c.x - d.x * 0.2, c.y - d.y * 0.2), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
+	if cave_ground[n]:
+		var t := RAMP_LEN + 0.1
+		return [Vector3(c.x - d.x * t, y - RAMP, c.y - d.y * t), Vector2(c.x - d.x * (t - 0.3), c.y - d.y * (t - 0.3)), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
+	return [Vector3(c.x - d.x * 0.6, y, c.y - d.y * 0.6), Vector2(c.x - d.x * 1.7, c.y - d.y * 1.7), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
 
 func near_cave(i: int, j: int) -> bool:
 	for c in caves:
 		if absi(c.x - i) <= 2 and absi(c.y - j) <= 2: return true
+	for n in caves.size():
+		if cave_ground[n] and absi(caves[n].x - i) <= 6 and absi(caves[n].y - j) <= 6: return true
 	for s in sites:
 		if absi(sites[s].x - i) <= 7 and absi(sites[s].y - j) <= 6: return true
 	return false

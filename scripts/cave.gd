@@ -1,10 +1,12 @@
 class_name Cave
 extends RefCounted
-## A cave behind a cliff mouth: winding cellular-automaton chambers built as
-## blocks (floor, rock walls in the island's cliff strip, low walls on the
-## camera side so they never hide you), boulders and stalagmites, crystals
-## glowing in the far end. Built far from the island; the lit entrance at
-## the bottom leads back out.
+## A cave behind a cliff mouth: winding cellular-automaton chambers, drawn
+## as smooth ground with the island's own terrain shader (rounded rock walls
+## in the island's cliff strip, low walls on the camera side so they never
+## hide you), boulders and stalagmites, crystals glowing in the far end.
+## Built far from the island; the lit entrance at the bottom leads back out.
+## Some caves go down a floor: a ladder in a pit, or a hole to drop into.
+## The lower floor's ladder leads back up.
 ## Kinds (old game's caves): rock, deep (bigger, darker), sea (pools of sea
 ## water), crystal (crystals glowing all through). A cave system has two or
 ## more lit exits along the bottom, each leading out of its own mouth.
@@ -17,9 +19,17 @@ var H := 36
 var kind := KIND.ROCK
 var exits: Array[int] = []   # exit columns along the bottom
 var pools := PackedByteArray()
+var depth := 0               # 0 the cave you walk into, 1 the floor below
+var down := Vector3.ZERO     # pit to the floor below (world), if down_kind > 0
+var down_kind := 0           # 0 none, 1 ladder, 2 hole
+var up := Vector3.ZERO       # lower floor: ladder back up (world)
+static var base_mat: ShaderMaterial   # the island's terrain material (main sets it)
 const ORIGIN := Vector3(1000, 0, 1000)
 const WALL := 3.2
-const LOW := 0.7
+const LOW := 1.1
+const FC := 3                # render samples per metre
+const MARGIN := 4            # rock drawn past the cells so no edge shows
+const PIT := 3.5
 const PX := 1.5 / 16.0
 
 var root: Node3D
@@ -36,7 +46,7 @@ func blocked(x: float, z: float) -> bool:
 
 ## Exit index the player stands in (below the exit line), or -1.
 func exit_at(p: Vector3) -> int:
-	if p.z <= exit_z: return -1
+	if depth > 0 or p.z <= exit_z: return -1
 	for e in exits.size():
 		if absf(p.x - (ORIGIN.x + exits[e] + 0.5)) < 2.5: return e
 	return -1
@@ -46,23 +56,25 @@ func entry_for(e: int) -> Vector3:
 
 ## Wild route at a spot: the deep half and the near half.
 func route_at(z: float) -> String:
-	return ROUTES[kind][0 if z < ORIGIN.z + H * 0.4 else 1]
+	return ROUTES[kind][0 if depth > 0 or z < ORIGIN.z + H * 0.4 else 1]
 
 func in_cave(x: float, z: float) -> bool:
 	return absf(x - ORIGIN.x - W * 0.5) <= W * 0.5 and absf(z - ORIGIN.z - H * 0.5) <= H * 0.5
 
-func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1) -> void:
+func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, floor_depth := 0) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	kind = new_kind
-	W = (60 if kind == KIND.DEEP else 44) + 22 * (exit_count - 1)
-	H = 46 if kind == KIND.DEEP else 36
+	depth = floor_depth
+	if depth > 0: exit_count = 1
+	W = (114 if kind == KIND.DEEP else 84) + 36 * (exit_count - 1)
+	H = 88 if kind == KIND.DEEP else 66
 	var open := PackedByteArray()
 	open.resize(W * H)
 	for k in W * H:
 		var i := k % W
 		var j := k / W
-		open[k] = 1 if i > 1 and j > 1 and i < W - 2 and j < H - 2 and rng.randf() > 0.44 else 0
+		open[k] = 1 if i > 1 and j > 1 and i < W - 2 and j < H - 2 and rng.randf() > 0.6 else 0
 	for pass_i in 5:
 		var next := open.duplicate()
 		for j in range(1, H - 1):
@@ -83,21 +95,56 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1) 
 		for j in range(H - 8, H - 1):
 			for i in range(x - 1, x + 1):
 				open[j * W + i] = 1
-	for e in range(1, exits.size()):
-		var a := Vector2(exits[e - 1], H - 8)
-		var b := Vector2(exits[e], H - 8)
-		var mid := Vector2((a.x + b.x) * 0.5 + rng.randf_range(-4, 4), rng.randf_range(5, H * 0.45))
-		for leg in [[a, mid], [mid, b]]:
-			var p: Vector2 = leg[0]
-			var target: Vector2 = leg[1]
-			for step in 400:
-				if p.distance_to(target) < 1.0: break
-				var dir := (target - p).normalized().rotated(rng.randf_range(-0.9, 0.9))
-				p += dir
-				p.x = clampf(p.x, 2, W - 3); p.y = clampf(p.y, 2, H - 3)
-				for dj in range(-1, 1):
-					for di in range(-1, 1):
-						open[(int(p.y) + dj) * W + int(p.x) + di] = 1
+	# Chambers here and there, joined by winding tunnels: each exit to its
+	# nearest chamber, then on from chamber to chamber, a loop or two, and
+	# a few dead ends.
+	var rooms: Array[Vector2] = []
+	for tries in 400:
+		if rooms.size() >= int(W * H / 480.0): break
+		var c := Vector2(rng.randf_range(5, W - 6), rng.randf_range(5, H - 11))
+		var ok := true
+		for o in rooms:
+			if o.distance_to(c) < 14.0: ok = false
+		if ok: rooms.append(c)
+	for c in rooms:
+		var rad := rng.randf_range(2.5, 4.8)
+		var rn := rng.randf() * 10.0
+		for j in range(int(c.y - rad - 2), int(c.y + rad + 3)):
+			for i in range(int(c.x - rad - 2), int(c.x + rad + 3)):
+				if i < 2 or j < 2 or i >= W - 2 or j >= H - 2: continue
+				var v := Vector2(i + 0.5, j + 0.5) - c
+				var edge := rad * (0.8 + 0.35 * sin(v.angle() * 3.0 + rn) + 0.1 * sin(v.angle() * 7.0 + rn * 2.0))
+				if v.length() < edge: open[j * W + i] = 1
+	var linked: Array[Vector2] = []
+	for x in exits:
+		var start := Vector2(x, H - 8)
+		var best := 0
+		for n in rooms.size():
+			if rooms[n].distance_to(start) < rooms[best].distance_to(start): best = n
+		if not rooms.is_empty(): _tunnel(open, start, rooms[best], rng)
+	# Chain the rooms nearest-first from the first exit.
+	var left := rooms.duplicate()
+	var at := Vector2(ex, H - 8)
+	while not left.is_empty():
+		var best := 0
+		for n in left.size():
+			if left[n].distance_to(at) < left[best].distance_to(at): best = n
+		var nxt: Vector2 = left[best]
+		left.remove_at(best)
+		if at != Vector2(ex, H - 8) or linked.is_empty(): _tunnel(open, at, nxt, rng)
+		linked.append(nxt)
+		at = nxt
+	for loop_i in 2:
+		if rooms.size() < 4: break
+		var a := rooms[rng.randi() % rooms.size()]
+		var b := rooms[rng.randi() % rooms.size()]
+		if a.distance_to(b) > 8.0 and a.distance_to(b) < 30.0: _tunnel(open, a, b, rng)
+	for dead_i in 3:
+		if rooms.is_empty(): break
+		var a := rooms[rng.randi() % rooms.size()]
+		var b := a + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(9, 18)
+		b = b.clamp(Vector2(3, 3), Vector2(W - 4, H - 10))
+		_tunnel(open, a, b, rng)
 	# Keep only what you can reach from the entrance.
 	var dist := PackedInt32Array()
 	dist.resize(W * H)
@@ -159,76 +206,254 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1) 
 			if j - dj >= 0 and open[(j - dj) * W + i] == 1: low = true
 		height[k] = LOW if low else WALL
 	open_cells = open
+	# The way down: an open spot well inside, away from the far end (the
+	# pedestal), the bottom and any pool.
+	if depth == 0 and rng.randf() < 0.55:
+		var cands: Array[int] = []
+		for j in range(3, H - 9):
+			for i in range(3, W - 3):
+				var k := j * W + i
+				if dist[k] < dist[far] * 0.4 or dist[k] > dist[far] * 0.85: continue
+				if Vector2(i, j).distance_to(Vector2(far % W, far / W)) < 8.0: continue
+				var ok := true
+				for dj in range(-3, 4):
+					for di in range(-3, 4):
+						var q := (j + dj) * W + i + di
+						if pools[q] == 1 or (absi(di) <= 1 and absi(dj) <= 1 and open[q] == 0): ok = false
+				if ok: cands.append(k)
+		if not cands.is_empty():
+			var k := cands[rng.randi() % cands.size()]
+			down = ORIGIN + Vector3(k % W + 0.5, 0, k / W + 0.5)
+			down_kind = 1 if rng.randf() < 0.5 else 2
+	if depth > 0: up = ORIGIN + Vector3(ex + 0.5, 0, H - 1.9)
 	root = Node3D.new()
 	root.position = ORIGIN
 	root.add_child(_mesh(open, height, strip, ex, rng))
+	if depth == 0: _exit_light()
 	root.add_child(_bodies(open, height))
 	_decor(open, dist, dist[far], rng, far)
 	entry = entry_for(0)
 	exit_z = ORIGIN.z + H - 1.6
 
+## Smooth ground over the cells: walls and pools blurred into rounded
+## shapes (the island's terrain is built the same way), floors flat at 0 so
+## you walk where the cells are open, pits carved where the way down is.
 func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: int, rng: RandomNumberGenerator) -> MeshInstance3D:
-	var floors := [SurfaceTool.new(), SurfaceTool.new(), SurfaceTool.new()]
-	var walls := SurfaceTool.new()
-	var tops := SurfaceTool.new()
-	var water := SurfaceTool.new()
-	for st in floors + [walls, tops, water]: st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var v0 := strip * 40.0 / 320.0
-	var v1 := (strip * 40.0 + 40.0) / 320.0
-	for j in H:
-		for i in W:
-			var k := j * W + i
-			var y := height[k]
-			if pools[k] == 1:
-				_quad(water, Vector3(i, -0.08, j), Vector3(i + 1, -0.08, j), Vector3(i + 1, -0.08, j + 1), Vector3(i, -0.08, j + 1), Vector2(0, 0), Vector2(1, 1))
-				continue
-			var st: SurfaceTool = tops if y > 0.0 else floors[2 if (i in exits and j == H - 2) else (1 if rng.randf() < 0.2 else 0)]
-			_quad(st, Vector3(i, y, j), Vector3(i + 1, y, j), Vector3(i + 1, y, j + 1), Vector3(i, y, j + 1), Vector2(0, 0), Vector2(1, 1))
-			# Side faces up to each higher neighbour.
-			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-				var ni: int = i + d.x
-				var nj: int = j + d.y
-				var nh := WALL if ni < 0 or nj < 0 or ni >= W or nj >= H else height[nj * W + ni]
-				if nh <= y: continue
-				var a: Vector3
-				var b: Vector3
-				if d.x == 1: a = Vector3(i + 1, 0, j + 1); b = Vector3(i + 1, 0, j)
-				elif d.x == -1: a = Vector3(i, 0, j); b = Vector3(i, 0, j + 1)
-				elif d.y == 1: a = Vector3(i, 0, j + 1); b = Vector3(i + 1, 0, j + 1)
-				else: a = Vector3(i + 1, 0, j); b = Vector3(i, 0, j)
-				var u := float(i + j) * 16.0 / 128.0
-				var vt := v0 + (v1 - v0) * (1.0 - (nh - y) / WALL) if nh < WALL else v0
-				_quad(walls, a + Vector3(0, nh, 0), b + Vector3(0, nh, 0), b + Vector3(0, y, 0), a + Vector3(0, y, 0), Vector2(u, vt), Vector2(u + 0.125, v1))
+	var nw := (W + 2 * MARGIN) * FC + 1
+	var nh := (H + 2 * MARGIN) * FC + 1
+	var wm := PackedFloat32Array(); wm.resize(nw * nh)
+	var wh := PackedFloat32Array(); wh.resize(nw * nh)
+	var pm := PackedFloat32Array(); pm.resize(nw * nh)
+	for fj in nh:
+		for fi in nw:
+			var x := fi / float(FC) - MARGIN - 0.5
+			var z := fj / float(FC) - MARGIN - 0.5
+			var i0 := floori(x)
+			var j0 := floori(z)
+			var fx := x - i0
+			var fz := z - j0
+			var a := Vector3.ZERO
+			for c in 4:
+				var ci := i0 + (c & 1)
+				var cj := j0 + (c >> 1)
+				var w := (fx if c & 1 else 1.0 - fx) * (fz if c >> 1 else 1.0 - fz)
+				var wall := 1.0
+				var hh := LOW + 0.3 if cj >= H else WALL
+				var pool := 0.0
+				# Past the bottom, the way out runs on toward daylight.
+				if depth == 0 and cj >= H and (ci in exits or ci + 1 in exits): wall = 0.0
+				if ci >= 0 and cj >= 0 and ci < W and cj < H:
+					var k := cj * W + ci
+					wall = 1.0 if open[k] == 0 and pools[k] == 0 else 0.0
+					if depth == 0 and cj == H - 1 and (ci in exits or ci + 1 in exits): wall = 0.0
+					hh = height[k]
+					pool = float(pools[k])
+				a += Vector3(wall, wall * hh, pool) * w
+			var q := fj * nw + fi
+			wm[q] = a.x; wh[q] = a.y; pm[q] = a.z
+	for arr in [wm, wh, pm]: _blur(arr, nw, nh, 3)
+	var tn := FastNoiseLite.new()
+	tn.seed = rng.randi()
+	tn.frequency = 0.25
+	var fh := PackedFloat32Array(); fh.resize(nw * nh)
+	var dl := down - ORIGIN
+	var pit_r := 1.35 if down_kind == 2 else 1.0
+	for fj in nh:
+		for fi in nw:
+			var q := fj * nw + fi
+			var m := wm[q]
+			var x := fi / float(FC) - MARGIN
+			var z := fj / float(FC) - MARGIN
+			var h := wh[q] / maxf(m, 0.001) * smoothstep(0.5, 0.85, m)
+			# Lumpy rock on the wall tops, small rises in the floor.
+			h += (tn.get_noise_2d(x, z) * 0.9 + 0.35) * smoothstep(0.8, 1.0, m)
+			h += tn.get_noise_2d(x * 2.0 + 50.0, z * 2.0) * 0.07 * (1.0 - smoothstep(0.25, 0.5, m))
+			h -= 1.3 * smoothstep(0.45, 0.85, pm[q])
+			if down_kind > 0:
+				h -= PIT * (1.0 - smoothstep(pit_r * 0.55, pit_r, Vector2(x - dl.x, z - dl.z).length()))
+			fh[q] = h
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	var step := 1.0 / FC
+	for fj in nh:
+		for fi in nw:
+			var q := fj * nw + fi
+			verts.append(Vector3(fi * step - MARGIN, fh[q], fj * step - MARGIN))
+			# Floor darkens toward the walls.
+			var ao := 1.0 - 0.35 * smoothstep(0.12, 0.5, wm[q])
+			cols.append(Color(ao, ao, ao))
+			var hl := fh[q - 1] if fi > 0 else fh[q]
+			var hr := fh[q + 1] if fi < nw - 1 else fh[q]
+			var hu := fh[q - nw] if fj > 0 else fh[q]
+			var hd := fh[q + nw] if fj < nh - 1 else fh[q]
+			normals.append(Vector3(hl - hr, 2.0 * step, hu - hd).normalized())
+	for fj in nh - 1:
+		for fi in nw - 1:
+			var a := fj * nw + fi
+			var b := a + 1
+			var c := a + nw
+			var d := c + 1
+			if absf(fh[a] - fh[d]) <= absf(fh[b] - fh[c]): idx.append_array([a, b, d, a, d, c])
+			else: idx.append_array([a, b, c, b, d, c])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
-	var mats := [_mat("res://assets/cave/cave1_floor1.png"), _mat("res://assets/cave/cave1_floor2.png"), _mat("res://assets/cave/cave1_entrance1.png"),
-		_mat("res://assets/cliff_strips.png"), null]
-	var top := _mat("res://assets/cave/cave1_floor2.png")
-	top.albedo_color = Color(0.3, 0.26, 0.27)
-	top.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mats[4] = top
-	# Kind tints: deep caves darker, crystal caves a touch violet, sea caves
-	# cool and damp.
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	# Ground kinds per cell: cave floor (two kinds, mixed), dark rock on the
+	# wall tops; the wall faces take the island's cliff strip.
+	var sz := maxi(W, H) + 2 * MARGIN
+	var kinds := PackedByteArray(); kinds.resize(sz * sz * 4)
+	for j in range(-MARGIN, sz - MARGIN):
+		for i in range(-MARGIN, sz - MARGIN):
+			var o := ((j + MARGIN) * sz + i + MARGIN) * 4
+			var solid := true
+			if i >= 0 and j >= 0 and i < W and j < H:
+				var k := j * W + i
+				solid = open[k] == 0 and pools[k] == 0
+			if depth == 0 and j >= H - 1 and (i in exits or i + 1 in exits): solid = false
+			kinds[o] = 22 if solid else (21 if rng.randf() < 0.25 else 20)
+			kinds[o + 1] = strip
+			kinds[o + 2] = 128
+			kinds[o + 3] = 255
+	var mat: ShaderMaterial = base_mat.duplicate() if base_mat != null else ShaderMaterial.new()
+	if base_mat == null: mat.shader = load("res://shaders/terrain.gdshader")
+	mat.set_shader_parameter("kind_map", ImageTexture.create_from_image(Image.create_from_data(sz, sz, false, Image.FORMAT_RGBA8, kinds)))
+	mat.set_shader_parameter("size", float(sz))
+	mat.set_shader_parameter("origin", Vector2(ORIGIN.x - MARGIN, ORIGIN.z - MARGIN))
+	mat.set_shader_parameter("use_ao", 1.0)
+	mat.set_shader_parameter("jitter", 0.9)
+	mat.set_shader_parameter("sea_sand", 0.0)
+	mat.set_shader_parameter("depth_dark", 0.92)
+	mat.set_shader_parameter("level_h", WALL)
+	mat.set_shader_parameter("shore_y", 0.0)
 	var tint: Color = {KIND.ROCK: Color(1, 1, 1), KIND.DEEP: Color(0.72, 0.7, 0.74), KIND.SEA: Color(0.82, 0.92, 1.0), KIND.CRYSTAL: Color(0.92, 0.84, 1.0)}[kind]
-	for n in 2: mats[n].albedo_color = tint
-	mats[3].albedo_color = tint
-	var wm := StandardMaterial3D.new()
-	wm.albedo_color = Color(0.12, 0.38, 0.55, 0.88)
-	wm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	wm.emission_enabled = true
-	wm.emission = Color(0.05, 0.18, 0.28)
-	wm.roughness = 0.15
-	wm.metallic_specular = 0.8
-	mats.append(wm)
-	var list := floors + [walls, tops, water]
-	for n in list.size():
-		var st: SurfaceTool = list[n]
-		if n == 5 and pools.count(1) == 0: continue
-		st.generate_normals()
-		st.commit(mesh)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, mats[n])
+	if depth > 0: tint *= 0.78
+	mat.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
+	mi.material_override = mat
+	# Sea water over the pools.
+	if pools.count(1) > 0:
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for j in range(1, H - 1):
+			for i in range(1, W - 1):
+				var near := false
+				for dj in range(-1, 2):
+					for di in range(-1, 2):
+						if pools[(j + dj) * W + i + di] == 1: near = true
+				if near: _quad(st, Vector3(i, -0.3, j), Vector3(i + 1, -0.3, j), Vector3(i + 1, -0.3, j + 1), Vector3(i, -0.3, j + 1), Vector2(0, 0), Vector2(1, 1))
+		var wm2 := StandardMaterial3D.new()
+		wm2.albedo_color = Color(0.12, 0.38, 0.55, 0.72)
+		wm2.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		wm2.emission_enabled = true
+		wm2.emission = Color(0.04, 0.14, 0.22)
+		wm2.roughness = 0.1
+		wm2.metallic_specular = 0.9
+		st.generate_normals()
+		var wmi := MeshInstance3D.new()
+		wmi.mesh = st.commit()
+		wmi.material_override = wm2
+		mi.add_child(wmi)
 	return mi
+
+## A winding tunnel from a to b, 2 m wide (sometimes 3).
+func _tunnel(open: PackedByteArray, a: Vector2, b: Vector2, rng: RandomNumberGenerator) -> void:
+	var p := a
+	var head := (b - a).angle()
+	var wide := rng.randf() < 0.3
+	var wob := rng.randf() * TAU
+	for step in int(a.distance_to(b) * 4.0) + 20:
+		if p.distance_to(b) < 1.0: break
+		var want := (b - p).angle()
+		# Meander: pull toward b, plus a slow sway and a little jitter;
+		# straight in for the last few metres.
+		var pull := 0.12 if p.distance_to(b) > 5.0 else 0.6
+		head = lerp_angle(head, want, pull) + sin(step * 0.18 + wob) * 0.22 + rng.randf_range(-0.25, 0.25)
+		p += Vector2.from_angle(head)
+		p.x = clampf(p.x, 2, W - 3); p.y = clampf(p.y, 2, H - 3)
+		for dj in range(-1, 2 if wide else 1):
+			for di in range(-1, 2 if wide else 1):
+				var q := (int(p.y) + dj) * W + int(p.x) + di
+				if q >= 0 and q < W * H: open[q] = 1
+
+## Daylight down each way out: a warm light and a glow on the floor that
+## grows toward the open air.
+func _exit_light() -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for x in exits:
+		var l := OmniLight3D.new()
+		l.light_color = Color(1, 0.93, 0.78)
+		l.light_energy = 2.2
+		l.omni_range = 6.5
+		l.position = Vector3(x + 0.5, 1.4, H + 0.5)
+		root.add_child(l)
+		var z0 := H - 3.0
+		var z1 := H + MARGIN
+		# Three strips across the passage, the middle brightest.
+		var xs := [x - 1.2, x - 0.3, x + 1.3, x + 2.2]
+		var al := [0.0, 0.7, 0.7, 0.0]
+		for n in 3:
+			var pts := [Vector3(xs[n], 0.04, z0), Vector3(xs[n + 1], 0.04, z0), Vector3(xs[n + 1], 0.04, z1), Vector3(xs[n], 0.04, z1)]
+			var cols := [Color(1, 0.95, 0.8, 0), Color(1, 0.95, 0.8, 0), Color(1, 0.95, 0.8, al[n + 1]), Color(1, 0.95, 0.8, al[n])]
+			for v in [0, 1, 2, 0, 2, 3]:
+				st.set_color(cols[v])
+				st.add_vertex(pts[v])
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+
+static func _blur(a: PackedFloat32Array, w: int, h: int, r: int) -> void:
+	for pass_i in 2:
+		var t := a.duplicate()
+		for j in h:
+			var acc := 0.0
+			for i in range(-r, r + 1): acc += t[j * w + clampi(i, 0, w - 1)]
+			for i in w:
+				a[j * w + i] = acc / (2 * r + 1)
+				acc += t[j * w + mini(i + r + 1, w - 1)] - t[j * w + maxi(i - r, 0)]
+		t = a.duplicate()
+		for i in w:
+			var acc := 0.0
+			for j in range(-r, r + 1): acc += t[clampi(j, 0, h - 1) * w + i]
+			for j in h:
+				a[j * w + i] = acc / (2 * r + 1)
+				acc += t[mini(j + r + 1, h - 1) * w + i] - t[maxi(j - r, 0) * w + i]
 
 static func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, uv0: Vector2, uv1: Vector2) -> void:
 	var uvs := [uv0, Vector2(uv1.x, uv0.y), uv1, Vector2(uv0.x, uv1.y)]
@@ -275,6 +500,8 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 	for k in W * H:
 		if open[k] == 0 or dist[k] < 6: continue
 		var p := Vector3(k % W + 0.5 + rng.randf_range(-0.2, 0.2), 0, k / W + 0.5 + rng.randf_range(-0.2, 0.2))
+		if down_kind > 0 and p.distance_to(down - ORIGIN) < 2.4: continue
+		if depth > 0 and p.distance_to(up - ORIGIN) < 2.4: continue
 		var deep := dist[k] > far * 0.6 or kind == KIND.CRYSTAL
 		var r := rng.randf()
 		var name := ""
@@ -299,9 +526,13 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		if not spots.has(name): spots[name] = []
 		spots[name].append(p)
 		if name != "cave_rocks1": solid.append(p)
-	# The Regi pedestal at the far end.
-	pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
-	spots["cave1_regipedistal1"] = [pedestal - ORIGIN]
+	# The Regi pedestal at the far end (top floor only).
+	if depth == 0:
+		pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
+		spots["cave1_regipedistal1"] = [pedestal - ORIGIN]
+	# Ladders: down into the pit, and up from the lower floor.
+	if down_kind == 1: spots["cave_ladder1"] = [down - ORIGIN + Vector3(0, -1.3, 0)]
+	if depth > 0: spots["cave_ladder1"] = [up - ORIGIN]
 	for name in spots:
 		Flora._batch(root, "cave:" + name, spots[name], rng)
 	var body := StaticBody3D.new()

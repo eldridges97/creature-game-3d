@@ -12,6 +12,15 @@ uniform float size = 320.0;
 uniform sampler2D layer_info : filter_nearest;   // x = layer: rgb average colour, a = speckle kept
 uniform float level_h = 2.0;
 uniform float shore_y = 0.35;
+// Caves reuse this shader: their own kind map placed at origin, tighter
+// borders, no sea sand, darker with depth, a tint per cave kind.
+uniform vec2 origin = vec2(0.0);
+uniform float jitter = 3.0;
+uniform float sea_sand = 1.0;
+uniform float depth_dark = 0.0;
+uniform vec3 tint = vec3(1.0);
+uniform float use_ao = 0.0;   // caves: vertex colour darkens floor by walls
+varying float ao;
 
 varying vec3 wpos;
 varying vec3 wnrm;   // smooth vertex normal (1 m spread), no per-triangle steps
@@ -29,10 +38,11 @@ float vnoise(vec2 p) {
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = NORMAL;
+	ao = mix(1.0, COLOR.r, use_ao);
 }
 
 vec2 kind_at(vec2 cell) {
-	return texture(kind_map, (clamp(cell, vec2(0.0), vec2(size - 1.0)) + 0.5) / size).rg * 255.0;
+	return texture(kind_map, (clamp(cell - origin, vec2(0.0), vec2(size - 1.0)) + 0.5) / size).rg * 255.0;
 }
 
 void fragment() {
@@ -40,7 +50,7 @@ void fragment() {
 	vec2 px = floor(wpos.xz * 16.0);
 	vec2 p = (px + 0.5) / 16.0;
 	// Where ground kinds meet, the border wanders a metre or two either way.
-	vec2 pj = p + (vec2(vnoise(px / 40.0), vnoise(px / 40.0 + 17.0)) - 0.5) * 3.0;
+	vec2 pj = p + (vec2(vnoise(px / 40.0), vnoise(px / 40.0 + 17.0)) - 0.5) * jitter;
 	vec2 c0 = floor(pj);
 	vec2 f = pj - c0;
 	float best = -1.0;
@@ -54,7 +64,7 @@ void fragment() {
 	}
 	// The sea floor is all sand: mixed ground kinds there showed through the
 	// water as a grid of 1 m squares.
-	if (wpos.y < -0.25 - 0.3 * hash(px)) layer = 1.0;
+	if (sea_sand > 0.5 && wpos.y < -0.25 - 0.3 * hash(px)) layer = 1.0;
 	// Break the repeat of the ground art (its 128 px tile is 8 m): blotches
 	// a few metres across each show it turned or mirrored and shifted, eight
 	// ways, dithered where they meet, so no lattice shows.
@@ -75,7 +85,7 @@ void fragment() {
 	ground = mix(inf.rgb, ground, inf.a);
 	vec3 col = ground;
 	// Seasons on temperate grass and earth (layer ids from IslandGen.G).
-	float temp = texture(kind_map, (floor(p) + 0.5) / size).b;
+	float temp = texture(kind_map, (clamp(floor(p) - origin, vec2(0.0), vec2(size - 1.0)) + 0.5) / size).b;
 	bool green_layer = layer < 0.5 || abs(layer - 4.0) < 0.5 || abs(layer - 5.0) < 0.5 || abs(layer - 13.0) < 0.5 || abs(layer - 14.0) < 0.5 || abs(layer - 15.0) < 0.5;
 	// Transition days: a growing share of pixels already shows the next season.
 	float ss = mod(floor(season) + step(hash(floor(px / 2.0) + 11.0), fract(season)), 4.0);
@@ -110,6 +120,7 @@ void fragment() {
 		rock *= (sn.x > 0.3 ? 0.88 : 1.0);
 		col = mix(col, rock, steep);
 	}
+	col *= ao * tint * (1.0 - depth_dark * clamp(-wpos.y / 1.3, 0.0, 1.0));
 	ALBEDO = col;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;

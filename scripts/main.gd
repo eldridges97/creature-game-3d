@@ -83,6 +83,7 @@ var cave: Cave
 var cave_cool := 0.0
 var cave_door := Vector3.ZERO
 var cave_members: Array[int] = []   # island mouths of this cave, by exit
+var cave_n := -1                    # mouth you came in by
 
 func _ready() -> void:
 	if OS.has_feature("mobile"):
@@ -554,6 +555,7 @@ func _build_world() -> void:
 	for id in [7]: calm[id] = 0.4           # badlands
 	for id in [2, 6]: calm[id] = 0.6        # rock floor, desert
 	for id in [3, 8, 9, 19]: calm[id] = 0.7 # savanna, volcano, ash, salt
+	for id in [20, 21]: calm[id] = 0.5      # cave floors
 	var li := Image.create(24, 1, false, Image.FORMAT_RGBAF)
 	for id in 24:
 		var a: Vector3 = _layer_avg[id]
@@ -570,6 +572,7 @@ func _build_world() -> void:
 		kinds[k * 4 + 3] = 255
 	mat.set_shader_parameter("kind_map", ImageTexture.create_from_image(
 		Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RGBA8, kinds)))
+	Cave.base_mat = mat
 	for arrays in built_chunks:
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -651,24 +654,7 @@ func _build_world() -> void:
 	party.changed()
 	# Cave mouths against the cliff foot.
 	# Each mouth is fixed to its wall, facing out (not turned to the camera).
-	var mouth_tex: Texture2D = load("res://assets/cave/cave_mouth1.png")
-	for n in gen.caves.size():
-		var q := QuadMesh.new()
-		q.size = Vector2(mouth_tex.get_width(), mouth_tex.get_height()) * Flora.PX
-		q.center_offset = Vector3(0, q.size.y * 0.5, 0)
-		var mi := MeshInstance3D.new()
-		mi.mesh = q
-		var mm := StandardMaterial3D.new()
-		mm.albedo_texture = mouth_tex
-		mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		mm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-		mi.material_override = mm
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		var d: Vector2i = gen.cave_dirs[n]
-		mi.position = gen.cave_spots(n)[0]
-		mi.rotation.y = atan2(float(d.x), float(d.y))
-		world_root.add_child(mi)
+	for n in gen.caves.size(): world_root.add_child(_cave_mouth(n, mat))
 	print("Caves %d %s %s kinds %s systems %s" % [gen.caves.size(), gen.caves, gen.cave_dirs, gen.cave_kinds, gen.cave_sys])
 	save.replay()
 	var sp := gen.spawn
@@ -767,6 +753,12 @@ func _cave_check(delta: float) -> void:
 	if gen == null or player.process_mode == Node.PROCESS_MODE_DISABLED: return
 	var p := player.global_position
 	if cave != null:
+		if cave_cool <= 0.0 and cave.down_kind > 0 and Vector2(p.x - cave.down.x, p.z - cave.down.z).length() < 0.6:
+			_cave_floor(1)
+			return
+		if cave_cool <= 0.0 and cave.depth > 0 and Vector2(p.x - cave.up.x, p.z - cave.up.z).length() < 0.6:
+			_cave_floor(0)
+			return
 		var e := cave.exit_at(p)
 		if e >= 0 and cave_cool <= 0.0: _leave_cave(true, cave_members[e] if e < cave_members.size() else -1)
 		return
@@ -781,7 +773,8 @@ func _enter_cave(n: int) -> void:
 	var c: Vector2i = gen.caves[n]
 	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
 	cave_members = gen.cave_members(n)
-	cave = Cave.new(seed_value * 7 + gen.cave_sys[n], strip if strip in [3, 6] else 7, gen.cave_kinds[n], cave_members.size())
+	cave_n = n
+	cave = _make_cave(0)
 	add_child(cave.root)
 	cave_door = gen.cave_spots(n)[2]
 	world_root.visible = false
@@ -794,6 +787,121 @@ func _enter_cave(n: int) -> void:
 	cave_cool = 1.0
 	wild.reset(cave.root)
 	survival.stations.append(["PEDESTAL", cave.pedestal])
+
+## A rock arch over the passage cut into the cliff: its face takes the
+## island's cliff rock and its top the ground above (same terrain shader),
+## with darkness inside.
+func _cave_mouth(n: int, mat: Material) -> Node3D:
+	var node := Node3D.new()
+	var c := Vector2(gen.caves[n]) + Vector2(0.5, 0.5)
+	var d := Vector2(gen.cave_dirs[n])
+	var side := Vector2(-d.y, d.x)
+	var h: float = gen.heights[gen.caves[n].y * IslandGen.SIZE + gen.caves[n].x]
+	var top: float = maxf(gen.cave_tops[n] - 0.08, h + 2.0)
+	var t0 := 0.7
+	# A ground entrance: the arch stands at the foot of the ramp, its top
+	# level with the ground.
+	if gen.cave_ground[n]:
+		top = h - 0.04
+		h -= IslandGen.RAMP
+		t0 = IslandGen.RAMP_LEN - 0.3
+	var t1 := t0 + 2.2
+	var at := func(s: float, t: float, y: float) -> Vector3:
+		var p := c + side * s - d * t
+		return Vector3(p.x, y, p.y)
+	var open_y := func(s: float) -> float:
+		var u := absf(s) / 0.95
+		return h - 0.4 if u >= 1.0 else minf(h + 0.7 + 1.0 * sqrt(1.0 - u * u), top - 0.45)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var out := Vector3(d.x, 0, d.y)
+	var steps := 16
+	# Rough rock: the roof's front edge and top wander a little per column.
+	var rough := func(k: int) -> Vector2:
+		var a := fposmod(sin(float(k * 7 + n * 31) * 12.9898) * 43758.5453, 1.0)
+		var b := fposmod(sin(float(k * 13 + n * 17) * 78.233) * 12543.123, 1.0)
+		var edge := absf(-1.5 + 3.0 * k / steps) / 1.5
+		return Vector2((a - 0.5) * 0.35 + edge * 0.35, (b - 0.6) * 0.3 - edge * 0.25)
+	for k in steps:
+		var s0 := -1.5 + 3.0 * k / steps
+		var s1 := -1.5 + 3.0 * (k + 1) / steps
+		var y0: float = open_y.call(s0)
+		var y1: float = open_y.call(s1)
+		var r0: Vector2 = rough.call(k)
+		var r1: Vector2 = rough.call(k + 1)
+		var f0 := t0 + r0.x
+		var f1 := t0 + r1.x
+		var h0 := top + (0.0 if gen.cave_ground[n] else r0.y)
+		var h1 := top + (0.0 if gen.cave_ground[n] else r1.y)
+		# Face, ceiling of the opening, roof.
+		_mouth_quad(st, at.call(s0, f0, y0), at.call(s1, f1, y1), at.call(s1, f1, h1), at.call(s0, f0, h0), out)
+		if y0 > h or y1 > h:
+			_mouth_quad(st, at.call(s0, f0, y0), at.call(s1, f1, y1), at.call(s1, t1, y1), at.call(s0, t1, y0), Vector3.DOWN)
+		_mouth_quad(st, at.call(s0, f0, h0), at.call(s1, f1, h1), at.call(s1, t1, top - 0.1), at.call(s0, t1, top - 0.1), Vector3.UP)
+	for sg in [-1.5, 1.5]:
+		_mouth_quad(st, at.call(sg, t0, h - 0.4), at.call(sg, t1, h - 0.4), at.call(sg, t1, top), at.call(sg, t0, top), Vector3(side.x, 0, side.y) * signf(sg))
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	node.add_child(mi)
+	# Darkness: a black back wall and floor fading in from the opening.
+	var dk := SurfaceTool.new()
+	dk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var black := Color(0, 0, 0, 1)
+	var clear := Color(0, 0, 0, 0)
+	var back := t0 + 1.6
+	_mouth_quad(dk, at.call(-1.0, back, h - 0.2), at.call(1.0, back, h - 0.2), at.call(1.0, back, h + 1.8), at.call(-1.0, back, h + 1.8), out, [black, black, black, black])
+	_mouth_quad(dk, at.call(-1.0, t0 - 0.3, h + 0.03), at.call(1.0, t0 - 0.3, h + 0.03), at.call(1.0, back, h + 0.03), at.call(-1.0, back, h + 0.03), Vector3.UP, [clear, clear, black, black])
+	var dmi := MeshInstance3D.new()
+	dmi.mesh = dk.commit()
+	var dm := StandardMaterial3D.new()
+	dm.vertex_color_use_as_albedo = true
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dmi.material_override = dm
+	dmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(dmi)
+	return node
+
+## A quad drawn both ways round (the arch is seen from any camera angle).
+static func _mouth_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, e: Vector3, nrm: Vector3, cols := []) -> void:
+	var pts := [a, b, c, e]
+	for order in [[0, 1, 2, 0, 2, 3], [0, 2, 1, 0, 3, 2]]:
+		for v in order:
+			st.set_normal(nrm)
+			if not cols.is_empty(): st.set_color(cols[v])
+			else: st.set_color(Color.WHITE)
+			st.add_vertex(pts[v])
+
+func _make_cave(floor_depth: int) -> Cave:
+	var c: Vector2i = gen.caves[cave_n]
+	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
+	var sd := seed_value * 7 + gen.cave_sys[cave_n]
+	# Grey mountain stone inside, basalt on volcanic rock.
+	return Cave.new(sd if floor_depth == 0 else sd * 31 + 1, 6 if strip == 6 else 7, gen.cave_kinds[cave_n], cave_members.size(), floor_depth)
+
+## Down the pit or ladder (1), or back up the ladder (0).
+func _cave_floor(to_depth: int) -> void:
+	cave.root.queue_free()
+	survival.stations = survival.stations.filter(func(s): return s[0] != "PEDESTAL")
+	cave = _make_cave(to_depth)
+	add_child(cave.root)
+	var at := cave.entry_for(0)
+	if to_depth == 0:
+		# Beside the pit, on open floor.
+		for a8 in 8:
+			var q := cave.down + Vector3.FORWARD.rotated(Vector3.UP, -PI / 2 + TAU * a8 / 8.0) * 1.9
+			if not cave.blocked(q.x, q.z):
+				at = q + Vector3(0, 0.1, 0)
+				break
+		survival.stations.append(["PEDESTAL", cave.pedestal])
+	player.global_position = at
+	player.velocity = Vector3.ZERO
+	cam_focus = player.global_position
+	camera.global_position = cam_focus + cam_off()
+	wild.reset(cave.root)
+	cave_cool = 1.2
 
 func _leave_cave(back: bool, out_of := -1) -> void:
 	if out_of >= 0: cave_door = gen.cave_spots(out_of)[2]
@@ -818,13 +926,54 @@ func _test_caves(prefix: String) -> void:
 	# lands at the other mouth.
 	if cave != null: _leave_cave(true)
 	for n in gen.caves.size():
+		# The mouth from outside, camera turned to face it.
+		var dd: Vector2i = gen.cave_dirs[n]
+		cam_yaw_to = atan2(float(dd.x), float(dd.y))
+		player.global_position = gen.cave_spots(n)[2] + Vector3(dd.x, 0, dd.y) * (3.5 if gen.cave_ground[n] else 1.2)
+		cave_cool = 3.0
+		cam_focus = player.global_position
+		camera.global_position = cam_focus + cam_off()
+		for f in 40: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_mouth%d.png" % n)
+		# Walk in like a player: away from the camera, into the mouth.
+		cam_yaw = cam_yaw_to
+		cave_cool = 0.0
+		Input.action_press("ui_up")
+		for f in 700:
+			await get_tree().process_frame
+			if cave != null: break
+		Input.action_release("ui_up")
+		print("TEST cave ", n, " ground ", gen.cave_ground[n], " walked in ", cave != null, " at ", player.global_position, " want ", gen.cave_spots(n)[1])
+		if cave != null: _leave_cave(true)
+		cam_yaw_to = 0.0
+		cam_yaw = 0.0
+		for f in 20: await get_tree().process_frame
 		_enter_cave(n)
 		for f in 30: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(prefix + "_cave%d_exit.png" % n)
 		player.global_position += Vector3(0, 0, -6)
 		cam_focus = player.global_position
 		camera.global_position = cam_focus + cam_off()
 		for f in 20: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_cave%d.png" % n)
+		if cave.down_kind > 0:
+			var dk := cave.down_kind
+			player.global_position = cave.down + Vector3(0, 0.1, 0)
+			cave_cool = 0.0
+			for f in 10: await get_tree().process_frame
+			var low := cave.depth
+			for f in 20: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_cave%d_low.png" % n)
+			player.global_position = cave.up + Vector3(0, 0.1, 0)
+			cave_cool = 0.0
+			for f in 10: await get_tree().process_frame
+			print("TEST cave ", n, " down kind ", dk, " reached floor ", low, " back up ", cave.depth == 0, " beside pit ", Vector2(player.global_position.x - cave.down.x, player.global_position.z - cave.down.z).length())
+			player.global_position = cave.down + Vector3(0, 0, 3)
+			cam_focus = player.global_position
+			camera.global_position = cam_focus + cam_off()
+			for f in 20: await get_tree().process_frame
+			get_viewport().get_texture().get_image().save_png(prefix + "_cave%d_pit.png" % n)
+			player.global_position = cave.entry_for(0)
 		var mem := cave_members.duplicate()
 		var other := -1
 		if mem.size() > 1:
@@ -879,7 +1028,11 @@ func _shot_run() -> void:
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
 	if OS.get_environment("PW3D_CAVETEST") != "":
-		await _test_caves(prefix)
+		if OS.get_environment("PW3D_CAVETEST") != "2": await _test_caves(prefix)
+		player.global_position = Vector3(gen.spawn.x, gen.height_at(gen.spawn.x, gen.spawn.y) + 0.3, gen.spawn.y)
+		cam_focus = player.global_position
+		for f in 400: await get_tree().process_frame
+		print("TEST after caves fps ", Engine.get_frames_per_second(), " wild ", wild.mons.size())
 		get_tree().quit()
 		return
 	if OS.get_environment("PW3D_TEST") != "":
