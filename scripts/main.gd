@@ -113,7 +113,7 @@ func _ready() -> void:
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-58, -30, 0)
 	sun.light_energy = 0.9
-	sun.shadow_enabled = true
+	sun.shadow_enabled = OS.get_environment("PW3D_NOSHADOW") == ""
 	sun.directional_shadow_max_distance = 45.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	add_child(sun)

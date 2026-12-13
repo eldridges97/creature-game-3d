@@ -14,6 +14,7 @@ uniform float level_h = 2.0;
 uniform float shore_y = 0.35;
 
 varying vec3 wpos;
+varying vec3 wnrm;   // smooth vertex normal (1 m spread), no per-triangle steps
 global uniform float season;   // 0 spring 1 summer 2 autumn 3 winter
 global uniform float wetness;  // rain darkens the ground
 
@@ -27,6 +28,7 @@ float vnoise(vec2 p) {
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnrm = NORMAL;
 }
 
 vec2 kind_at(vec2 cell) {
@@ -87,18 +89,25 @@ void fragment() {
 	}
 	col *= 1.0 - 0.25 * wetness;
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
-	float steep = smoothstep(0.62, 0.45, abs(fn.y));
+	// Rock from the smooth normal: a per-triangle test turned diagonal
+	// cliff edges into a zigzag and left lone diamonds on small banks.
+	vec3 sn = normalize(wnrm);
+	float steep = smoothstep(0.72, 0.5, sn.y);
 	if (steep > 0.0) {
 		float s = kind_at(floor(wpos.xz + 0.5)).g;
-		float along = abs(fn.x) > abs(fn.z) ? wpos.z : wpos.x;
 		float lf = fract((wpos.y - shore_y) / level_h - 0.02);
 		float v = (1.0 - lf) * 40.0;
-		vec2 suv = vec2(floor(along * 16.0) / 128.0, (s * 40.0 + clamp(floor(v), 0.0, 39.0) + 0.5) / 320.0);
-		vec3 rock = texture(strips, suv).rgb;
+		float row = (s * 40.0 + clamp(floor(v), 0.0, 39.0) + 0.5) / 320.0;
+		// Faces running diagonally take the strip along both axes, blended
+		// (picking one axis per pixel made a sawtooth on diagonal cliffs).
+		float ax = abs(sn.x) / max(abs(sn.x) + abs(sn.z), 0.001);
+		vec3 rz = texture(strips, vec2(floor(wpos.z * 16.0) / 128.0, row)).rgb;
+		vec3 rx = texture(strips, vec2(floor(wpos.x * 16.0) / 128.0, row)).rgb;
+		vec3 rock = mix(rx, rz, smoothstep(0.3, 0.7, ax));
 		// The strip's top rows are its grass lip: take the ground's colour.
 		if (v < 8.0) rock = mix(rock, ground * (0.85 + 0.3 * rock.g), 0.65);
 		// East-facing faces a touch darker, as in the painted build.
-		rock *= (fn.x > 0.3 ? 0.88 : 1.0);
+		rock *= (sn.x > 0.3 ? 0.88 : 1.0);
 		col = mix(col, rock, steep);
 	}
 	ALBEDO = col;

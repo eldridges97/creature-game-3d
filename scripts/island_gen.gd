@@ -21,7 +21,7 @@ const TYPES := ["classic", "volcanic", "frozen", "desert", "jungle", "lakeland",
 	"archipelago", "isles", "twin", "hotspot", "arc", "atoll", "caldera",
 	"fjordland", "karst", "barrier",
 	# Combined: the first part's landmass with the second part's features.
-	"archipelago+atoll", "arc+karst", "isles+karst", "jungle+karst", "hotspot+atoll",
+	"archipelago+atoll", "isles+karst", "jungle+karst", "hotspot+atoll",
 	"archipelago+volcanic", "frozen+fjordland", "desert+barrier", "twin+volcanic",
 	"lakeland+fjordland", "classic+barrier", "isles+atoll"]
 const TEMP_BIAS := {"frozen": -0.35, "desert": 0.20, "jungle": 0.15, "volcanic": 0.10,
@@ -473,6 +473,16 @@ func _terrace() -> void:
 			var gx := levels[k + 1] - levels[k - 1] if i > 0 and i < SIZE - 1 else 0.0
 			var gy := levels[k + SIZE] - levels[k - SIZE] if j > 0 and j < SIZE - 1 else 0.0
 			grads[k] = maxf(0.002, Vector2(gx, gy).length() * 0.5)
+	# Smooth the slope (5 m box): it sets each cliff's width, and per-metre
+	# noise in it moved the foot back and forth, a sawtooth along diagonal
+	# cliffs.
+	for pass_i in 2:
+		var src := grads.duplicate()
+		var stride := 1 if pass_i == 0 else SIZE
+		for j in range(2, SIZE - 2):
+			for i in range(2, SIZE - 2):
+				var k := j * SIZE + i
+				grads[k] = (src[k - 2 * stride] + src[k - stride] + src[k] + src[k + stride] + src[k + 2 * stride]) * 0.2
 	# Flats are never quite level: a slow rise and fall of up to ~0.6 m.
 	var roll_noise := _noise(17, 1.0 / 45.0, 2)
 	roll.resize(SIZE * SIZE)
@@ -803,7 +813,9 @@ func _settle() -> void:
 				seen[m] = 1
 				comp.append(m)
 		if comp.size() < 40 or deep < 0.9:
-			# A dry pit: fill it in.
+			# A dry pit: fill in real holes only. Shallow dips (cliff feet,
+			# rolls) stay: filling them cell by cell left a sawtooth.
+			if deep < 0.4: continue
 			for k in comp:
 				carve[k] -= fill[k] - heights[k]
 				heights[k] = fill[k]
@@ -1131,7 +1143,8 @@ func _fine() -> void:
 			var rl := roll[k] * w0 + roll[k1] * w1 + roll[k2] * w2 + roll[k3] * w3
 			var fk := fj * FS + fi
 			var near := (j0 + int(ty + 0.5)) * SIZE + i0 + int(tx + 0.5)
-			fine_heights[fk] = _shape(h, g, _ramp_noise.get_noise_2d(x, y), steps[near]) + rl - cv
+			var sh := _shape(h, g, _ramp_noise.get_noise_2d(x, y), steps[near])
+			fine_heights[fk] = sh + rl - cv
 			fine_colors[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
 			var wy := 0.0
 			var ww := 0.0
