@@ -89,6 +89,8 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			var gy := gen.height_at(p.x, p.z)
 			if absf(gen.height_at(p.x + 0.6, p.z) - gen.height_at(p.x - 0.6, p.z)) > 0.45 or absf(gen.height_at(p.x, p.z + 0.6) - gen.height_at(p.x, p.z - 0.6)) > 0.45: continue
 			p.y = gy
+			# Never standing in a river or lake as drawn.
+			if gen.wet_at(p.x, p.z): continue
 			# Reeds along lake and river banks.
 			if _by_inland_water(gen, i, j) and rng.randf() < 0.25:
 				_add(spots, "reed_flower1", p)

@@ -93,7 +93,15 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 						y = fh[c] - 0.1
 						if top > IslandGen.NO_WATER + 1.0: y = clampf(y, top - 0.3, top)
 					verts.append(Vector3(cx * step, y, cy * step))
-					cols.append(Color(0, 0, 0))
+					# River current for the water shader (0.5 = still).
+					var ck := clampi(int(round(cy * step)), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(round(cx * step)), 0, IslandGen.SIZE - 1)
+					var fv: Vector2 = gen.flow[ck]
+					# Swamp water (dark and green) where swamp ground is near.
+					var sw := 0.0
+					for o in [0, 3, -3, 3 * IslandGen.SIZE, -3 * IslandGen.SIZE]:
+						var g: int = gen.ground_id[clampi(ck + o, 0, gen.ground_id.size() - 1)]
+						if g == IslandGen.G.SWAMP_MUD or g == IslandGen.G.SWAMP_GRASS: sw = 1.0
+					cols.append(Color(0.5 + 0.5 * fv.x, 0.5 + 0.5 * fv.y, sw))
 				ids.append(map[c])
 			# Split along the flatter diagonal. Steep water between wet points is
 			# a fall: left out here, drawn as its own sheet (falls_arrays).
@@ -136,15 +144,21 @@ static func falls_arrays(gen: IslandGen) -> Array:
 		for q in range(1, prof.size()): vs.append(vs[q - 1] + (prof[q] as Vector3).distance_to(prof[q - 1]))
 		var length: float = vs[vs.size() - 1]
 		var base := verts.size()
+		const NC := 8
 		for q in prof.size():
-			for e in 2:
-				verts.append(prof[q] + side * hw * (e * 2 - 1))
-				uvs.append(Vector2(e, vs[q]))
+			for e in NC + 1:
+				var u := float(e) / NC
+				var x := u * 2.0 - 1.0
+				# The middle bows out a little: water pushes over the lip.
+				var bow := d3 * 0.18 * (1.0 - x * x) * (1.0 if q > 0 else 0.3)
+				verts.append(prof[q] + side * hw * x + bow)
+				uvs.append(Vector2(u, vs[q]))
 				uv2s.append(Vector2(hw * 2.0, length))
 				cols.append(Color(0, 0, 0))
 		for q in prof.size() - 1:
-			var a := base + q * 2
-			idx.append_array([a, a + 1, a + 3, a, a + 3, a + 2])
+			for e in NC:
+				var a := base + q * (NC + 1) + e
+				idx.append_array([a, a + 1, a + NC + 2, a, a + NC + 2, a + NC + 1])
 		# Foam pool on the water below.
 		base = verts.size()
 		var pw := hw + 0.5

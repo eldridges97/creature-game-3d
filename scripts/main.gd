@@ -310,6 +310,47 @@ func _build_ui() -> void:
 	pad.set_anchors_preset(Control.PRESET_FULL_RECT)
 	pad_layer.add_child(pad)
 
+## Spray rising off the foot of a fall.
+func _mist(f: Array) -> CPUParticles3D:
+	var foot: Vector3 = f[1]
+	var flow: Vector2 = f[2]
+	var hw: float = f[3]
+	var drop: float = f[0].y - foot.y
+	var p := CPUParticles3D.new()
+	p.position = foot + Vector3(flow.x, 0, flow.y) * 0.5 + Vector3(0, 0.1, 0)
+	p.amount = int(clampf(hw * drop * 3.0, 8, 60))
+	p.lifetime = 1.4
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(hw, 0.05, hw) * Vector3(1, 1, 0.3)
+	p.rotation.y = atan2(flow.x, flow.y)
+	p.direction = Vector3(0, 1, 0.6)
+	p.spread = 35.0
+	p.initial_velocity_min = 0.6
+	p.initial_velocity_max = 1.6 + drop * 0.08
+	p.gravity = Vector3(0, -0.6, 0)
+	p.scale_amount_min = 0.3
+	p.scale_amount_max = 0.7
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.45))
+	ramp.set_color(1, Color(1, 1, 1, 0.0))
+	p.color_ramp = ramp
+	var q := QuadMesh.new()
+	q.size = Vector2(1, 1)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.vertex_color_use_as_albedo = true
+	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+	for y in 32:
+		for x in 32:
+			var r := Vector2(x - 15.5, y - 15.5).length() / 16.0
+			img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - r, 0.0, 1.0) ** 1.5))
+	m.albedo_texture = ImageTexture.create_from_image(img)
+	q.material = m
+	p.mesh = q
+	return p
+
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.8
 const ZOOM_MAX_PC := 20.0   # PC can pull back to a whole-island view
@@ -565,6 +606,7 @@ func _build_world() -> void:
 		fmi.material_override = fmat
 		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world_root.add_child(fmi)
+		for f in gen.falls: world_root.add_child(_mist(f))
 	var lava := ShaderMaterial.new()
 	lava.shader = load("res://shaders/lava.gdshader")
 	lava.set_shader_parameter("ground", ground_tex)
@@ -770,6 +812,35 @@ func _leave_cave(back: bool) -> void:
 func _shot_run() -> void:
 	var prefix := OS.get_environment("PW3D_SHOT")
 	for f in 40: await get_tree().process_frame
+	if OS.get_environment("PW3D_FRAMES") != "":
+		# Mock-up frames: no HUD, raw RGB per frame (run with --fixed-fps).
+		for c in get_children():
+			if c is CanvasLayer: c.visible = false
+		minimap.visible = false
+		if OS.get_environment("PW3D_FALL") != "" and not gen.falls.is_empty():
+			var fs := gen.falls.duplicate()
+			fs.sort_custom(func(x, y): return x[0].y - x[1].y > y[0].y - y[1].y)
+			var fl: Array = fs[clampi(int(OS.get_environment("PW3D_FALL")), 0, fs.size() - 1)]
+			var fd: Vector2 = fl[2]
+			var back := float(OS.get_environment("PW3D_BACK")) if OS.get_environment("PW3D_BACK") != "" else 6.0
+			var fat := Vector2(fl[1].x, fl[1].z) + fd * back
+			player.global_position = Vector3(fat.x, gen.height_at(fat.x, fat.y) + 0.2, fat.y)
+			cam_yaw_to = atan2(fd.x, fd.y) + deg_to_rad(float(OS.get_environment("PW3D_YAW")) if OS.get_environment("PW3D_YAW") != "" else 0.0)
+			cam_yaw = cam_yaw_to
+			cam_focus = player.global_position
+			print("FALL drop ", fl[0].y - fl[1].y, " at ", fat)
+		for f in 20: await get_tree().process_frame
+		for f in int(OS.get_environment("PW3D_FRAMES")):
+			await RenderingServer.frame_post_draw
+			var im := get_viewport().get_texture().get_image()
+			im.convert(Image.FORMAT_RGB8)
+			if f == 0: im.save_png(prefix + "_still.png")
+			var fa := FileAccess.open(prefix + "_%03d.bin" % f, FileAccess.WRITE)
+			fa.store_buffer(im.get_data())
+			fa.close()
+		print("FRAMES ", get_viewport().get_texture().get_size())
+		get_tree().quit()
+		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
 	if OS.get_environment("PW3D_TEST") != "":
 		# Pad: hold the stick right with one finger, tap A and RB with others.
