@@ -13,6 +13,7 @@ varying vec3 wpos;
 varying float swamp;
 varying float rapid;
 varying float hw;
+varying float spring;   // 0 at a river's head, 1 from 8 m on
 
 float ground_h(vec2 w) {
 	vec2 c = clamp(w, vec2(0.0), vec2(size - 1.001));
@@ -42,6 +43,7 @@ void vertex() {
 	swamp = COLOR.b;
 	rapid = 1.0 - COLOR.a;
 	hw = UV2.x;
+	spring = UV2.y;
 }
 
 void fragment() {
@@ -83,5 +85,5 @@ void fragment() {
 		if (sea_near < 0.0) a *= smoothstep(0.04, 0.45, wpos.y);
 	}
 	ALBEDO = col * daylight;
-	ALPHA = a;
+	ALPHA = a * spring;
 }

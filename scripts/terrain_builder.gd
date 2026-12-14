@@ -175,6 +175,7 @@ static func river_arrays(gen: IslandGen) -> Array:
 			var lake := gen.water_kind[k] == 2
 			var dr := s[maxi(p - 1, 0)] - s[mini(p + 1, np - 1)]
 			var rap := clampf((dr - 0.05) / 0.3, 0.0, 1.0)
+			if fall_of[p] >= 0 and fall_of[maxi(p - 1, 0)] < 0: rap = 0.0   # the lip itself
 			foam = maxf(rap, foam * 0.86)   # foam trails off below white water
 			rows.append([pts[p], s[p], dir, ws[p], foam, lake])
 			if fall_of[p] >= 0 and p + 1 < np:
@@ -189,9 +190,13 @@ static func river_arrays(gen: IslandGen) -> Array:
 					var h := (float(p - a) + float(t) / sub) / float(b - a)
 					var y := s[a] - drop * IslandGen.fall_v(h)
 					var pos := pts[p].lerp(pts[p + 1], float(t) / sub)
-					rows.append([pos, y, dir, lerpf(ws[p], ws[p + 1], float(t) / sub), 1.0, false])
+					# White water builds over the lip instead of starting white.
+					rows.append([pos, y, dir, lerpf(ws[p], ws[p + 1], float(t) / sub), smoothstep(0.0, 0.35, h), false])
 				foam = 1.0
 		var base := fv.size()
+		# A river rises from a spring: narrow and faint over its first 8 m.
+		var from_head := 0.0
+		var prev_pos: Vector2 = rows[0][0] if not rows.is_empty() else Vector2.ZERO
 		var along := 0.0
 		var last := Vector3.INF
 		for row in rows:
@@ -201,7 +206,10 @@ static func river_arrays(gen: IslandGen) -> Array:
 			var side := Vector2(-dir.y, dir.x)
 			var y: float = row[1]
 			if rap > 0.5: y = maxf(y, gen.height_at(pos.x, pos.y) + 0.1)
-			var hw: float = row[3] + 0.3
+			from_head += pos.distance_to(prev_pos)
+			prev_pos = pos
+			var spring := smoothstep(0.0, 8.0, from_head) if r.get("spring", true) else 1.0
+			var hw: float = (row[3] + 0.3) * (0.3 + 0.7 * spring)
 			# Flow distance: shorter per metre where it races, so the pattern
 			# stretches out and speeds up down rapids and falls.
 			var here := Vector3(pos.x, y, pos.y)
@@ -215,6 +223,7 @@ static func river_arrays(gen: IslandGen) -> Array:
 				fu2.append(Vector2(hw, 0.0))
 				var spd := (1.0 - 0.5 * absf(x)) * 0.9
 				fc.append(Color(0.5 + 0.5 * dir.x * spd, 0.5 + 0.5 * dir.y * spd, swamp, 1.0 - rap))
+				fu2[fu2.size() - 1].y = spring
 		for q in rows.size() - 1:
 			if rows[q][5] and rows[q + 1][5]: continue
 			for e in 2:

@@ -835,12 +835,27 @@ func _hydro() -> void:
 			if water_kind[k] != 3: continue
 			for o in offs:
 				var m: int = k + o
-				if water_kind[m] == 2 and water[k] <= water[m] + 0.15:
+				if water_kind[m] == 2 and absf(water[k] - water[m]) <= 0.15:
 					water_kind[k] = 2
 					water[k] = water[m]
 					body_id[k] = body_id[m]
 					flow[k] = Vector2.ZERO
 					break
+	# A lake beside a lower river (another river's channel cut its shore):
+	# the shore comes back as a rim, so the lake doesn't hang over it.
+	var rim := []
+	for k in range(SIZE + 1, n - SIZE - 1):
+		if water_kind[k] != 2: continue
+		for o in offs:
+			var m: int = k + o
+			if water_kind[m] == 3 and water[m] < water[k] - 0.3:
+				rim.append(k)
+				break
+	for k in rim:
+		water_kind[k] = 0
+		heights[k] = maxf(heights[k], water[k] + 0.15)
+		water[k] = NO_WATER
+		body_id[k] = -1
 
 ## One river from cell k down the drainage. Ends in the sea, a lake (then the
 ## lake's outflow follows), lava, or where it meets another river.
@@ -889,6 +904,7 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 	# a stair of glassy blocks. Still never uphill (both bounds fall too).
 	var graded := PackedFloat32Array()
 	graded.resize(s.size())
+	var since_lake := 99
 	for q in s.size():
 		var sum := 0.0
 		var cnt := 0
@@ -896,7 +912,11 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 			sum += s[z]
 			cnt += 1
 		var pk := int(pts[q].y) * SIZE + int(pts[q].x)
-		graded[q] = s[q] if water_kind[pk] == 2 else clampf(sum / cnt, s[q] - 1.2, s[q] + 1.2)
+		if water_kind[pk] == 2: since_lake = 0
+		else: since_lake += 1
+		# In a lake, and for 4 m out of one, the level stays (smoothing
+		# lowered it under the lake's lip, leaving the lake hanging).
+		graded[q] = s[q] if since_lake < 8 else clampf(sum / cnt, s[q] - 1.2, s[q] + 1.2)
 	s = graded
 	# Falls (2.5 m or more): the level leaves the lip flat, drops steeply
 	# and levels out into the river below, one smooth curve (the channel is
@@ -951,6 +971,11 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 				if d <= w + 2.0: bank[ck] = maxf(bank.get(ck, -INF), s[q] + 0.12)
 	for ck in bank_hi:
 		var top: float = bank_hi[ck]
+		# Never below a lake beside it (it would hang over the cut).
+		for dj in range(-2, 3):
+			for di in range(-2, 3):
+				var m: int = ck + dj * SIZE + di
+				if m >= 0 and m < SIZE * SIZE and water_kind[m] == 2: top = maxf(top, water[m] + 0.12)
 		# Only low banks are worn down; a tall cliff keeps its gorge wall
 		# (cutting into it left needles of rock).
 		if heights[ck] > top and heights[ck] < top + 1.5: _lower(ck, top)
@@ -987,7 +1012,8 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 		if s[a] - s[b] < 0.3: continue
 		var fl := (pts[b] - pts[a]).normalized()
 		falls.append([Vector3(pts[a].x, s[a], pts[a].y), Vector3(pts[b].x, s[b], pts[b].y), fl, ws[a]])
-	river_runs.append({"pts": pts, "s": s, "w": ws, "body": id, "falls": fall_runs})
+	river_runs.append({"pts": pts, "s": s, "w": ws, "body": id, "falls": fall_runs,
+		"spring": water_kind[clampi(int(pts[0].y), 0, SIZE - 1) * SIZE + clampi(int(pts[0].x), 0, SIZE - 1)] != 2})
 	river_ends.append([pts[pts.size() - 1], into_lake >= 0])
 	# A fed lake spills out: a new river from its lowest way out.
 	if into_lake >= 0 and not lake_level.has(-1 - into_lake):
