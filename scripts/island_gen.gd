@@ -794,6 +794,10 @@ func _hydro() -> void:
 				if (o == 1 and i == SIZE - 1) or (o == -1 and i == 0): continue
 				if water_kind[m] == 4: lava = true
 				if fill[m] - heights[m] < 0.05 or heights[m] < 0.0 or water_kind[m] == 4: continue
+				# One lake is one level: hollows filling to another level
+				# beside it are their own (joined, the lake stood above its
+				# spill point and hung over the land and river below).
+				if absf(fill[m] - fill[k0]) > 0.01: continue
 				seen[m] = 1
 				comp.append(m)
 		if lava: continue
@@ -843,33 +847,47 @@ func _hydro() -> void:
 					break
 	# A lake beside a lower river (another river's channel cut its shore):
 	# the shore comes back as a rim, so the lake doesn't hang over it.
-	var rim := []
-	for k in range(SIZE + 1, n - SIZE - 1):
-		if water_kind[k] != 2: continue
-		for o in offs:
-			var m: int = k + o
-			if water_kind[m] == 3 and water[m] < water[k] - 0.3:
-				rim.append(k)
-				break
-	for k in rim:
-		water_kind[k] = 0
-		heights[k] = maxf(heights[k], water[k] + 0.15)
-		water[k] = NO_WATER
-		body_id[k] = -1
+	# Also wherever any neighbour (diagonals too) is lower land, sea or a
+	# lower river: repeated until no lake edge hangs.
+	var offs8 := [1, -1, SIZE, -SIZE, SIZE + 1, SIZE - 1, -SIZE + 1, -SIZE - 1]
+	for rim_pass in 6:
+		var rim := []
+		for k in range(SIZE + 1, n - SIZE - 1):
+			if water_kind[k] != 2: continue
+			for o in offs8:
+				var m: int = k + o
+				if water_kind[m] == 2: continue
+				var top: float = heights[m] if water_kind[m] == 0 else water[m]
+				if top < water[k] - 0.1:
+					rim.append(k)
+					break
+		if rim.is_empty(): break
+		for k in rim:
+			water_kind[k] = 0
+			heights[k] = maxf(heights[k], water[k] + 0.15)
+			water[k] = NO_WATER
+			body_id[k] = -1
 
 ## One river from cell k down the drainage. Ends in the sea, a lake (then the
 ## lake's outflow follows), lava, or where it meets another river.
-func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_len: int) -> bool:
+func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_len: int, feeder := -1) -> bool:
 	var cells := PackedInt32Array()
 	var k := k0
 	var into_lake := -1
+	var own := body_id[k0] if water_kind[k0] == 2 else -1
 	while k >= 0:
 		cells.append(k)
 		if heights[k] < 0.0 or water_kind[k] == 1 or water_kind[k] == 4: break
+		# Back into the lake it leaves (over a neck to another lobe): on through.
+		if water_kind[k] == 2 and body_id[k] == own:
+			k = recv[k]
+			continue
 		if water_kind[k] == 2 and cells.size() > 1:
 			into_lake = body_id[k]
 			break
-		if water_kind[k] == 3 and cells.size() > 1: break
+		# Joins another river (not the one feeding its lake: a lake that
+		# spills beside where it's fed stopped its outflow there, in mid-air).
+		if water_kind[k] == 3 and cells.size() > 1 and body_id[k] != feeder: break
 		k = recv[k]
 	if cells.size() < min_len: return false
 	# Smooth the cell chain (two passes of a 5 cell average) and set points
@@ -895,13 +913,18 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 	for q in pts.size():
 		var p := pts[q]
 		var pk := int(p.y) * SIZE + int(p.x)
-		level = maxf(minf(level, _sample(heights, p) - 0.15), 0.0)
+		# Inside a lake the level is the lake's (its bed is far below).
 		if water_kind[pk] == 2 and lake_level.has(body_id[pk]): level = minf(level, lake_level[body_id[pk]])
+		else: level = maxf(minf(level, _sample(heights, p) - 0.15), 0.0)
 		s.append(level)
 		ws.append(minf(1.4 + q * 0.5 * 0.02, 3.5 * FEAT))
 	# Graded: a river wears terrace lips down and fills their feet (up to
 	# 1.2 m each way, averaged over 6 m), so a run of steps is rapids, not
 	# a stair of glassy blocks. Still never uphill (both bounds fall too).
+	# Flowing into a lake it never drops below the lake (the shore's
+	# sampled height dips toward the lake bed).
+	if into_lake >= 0 and lake_level.has(into_lake):
+		for q in s.size(): s[q] = maxf(s[q], lake_level[into_lake])
 	var graded := PackedFloat32Array()
 	graded.resize(s.size())
 	var since_lake := 99
@@ -981,7 +1004,8 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 		if heights[ck] > top and heights[ck] < top + 1.5: _lower(ck, top)
 	for ck in bank:
 		var want: float = bank[ck]
-		if heights[ck] < want and heights[ck] > want - 1.2:
+		# Not out of the sea floor (it rose into a pale ramp at a mouth).
+		if heights[ck] < want and heights[ck] > want - 1.2 and heights[ck] > 0.0:
 			carve[ck] -= want - heights[ck]
 			heights[ck] = want
 	for ck in best:
@@ -989,7 +1013,7 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 		var q: int = best[ck][1]
 		var w := ws[q]
 		var bed := s[q] - 0.15 - 0.45 * (1.0 - (d / w) * (d / w))
-		if bed > heights[ck]:
+		if bed > heights[ck] and heights[ck] > 0.0:
 			# Filled foot of a step: gravel built up under the water.
 			carve[ck] -= bed - heights[ck]
 			heights[ck] = bed
@@ -1024,7 +1048,7 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 			# Start one cell back inside the lake so the river leaves its edge.
 			var back := cells[cells.size() - 1]
 			while recv[back] != e and recv[back] >= 0: back = recv[back]
-			_river_from(back, recv, lake_level, 6)
+			_river_from(back, recv, lake_level, 6, id)
 	return true
 
 ## A fall's shape: share of the drop done at share h of the way across.
@@ -1631,13 +1655,14 @@ func _fine_band(b: int, bands: int) -> void:
 				continue
 			var wy := 0.0
 			var ww := 0.0
-			if q0 >= 2: wy += water[k] * w0; ww += w0
-			if q1 >= 2: wy += water[k1] * w1; ww += w1
-			if q2 >= 2: wy += water[k2] * w2; ww += w2
-			if q3 >= 2: wy += water[k3] * w3; ww += w3
+			# Lakes only (rivers are strips): a lake stays flat to its edge
+			# (mixing in river levels sloped it down into the channel).
+			if q0 == 2: wy += water[k] * w0; ww += w0
+			if q1 == 2: wy += water[k1] * w1; ww += w1
+			if q2 == 2: wy += water[k2] * w2; ww += w2
+			if q3 == 2: wy += water[k3] * w3; ww += w3
 			var fw := wy / ww if ww > 0.0 else NO_WATER
-			# New water: rivers are strips, so the grid holds lakes only.
-			bw[fk] = NO_WATER if water2 and q0 != 2 and q1 != 2 and q2 != 2 and q3 != 2 else fw
+			bw[fk] = fw
 			# Mostly under a lake or river: keep the bed below the surface so
 			# no ground pokes through the shallows.
 			if ww > 0.7:

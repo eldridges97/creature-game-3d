@@ -160,12 +160,18 @@ static func river_arrays(gen: IslandGen) -> Array:
 		var ws: PackedFloat32Array = r.w
 		var swamp := 1.0 if gen.body_swamp[r.body] else 0.0
 		var np := pts.size()
+		# Ends where it meets the sea (past that it stuck out over the sea).
+		for p in np:
+			var sk := clampi(int(pts[p].y), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(pts[p].x), 0, IslandGen.SIZE - 1)
+			if gen.water_kind[sk] == 1 or gen.heights[sk] < 0.0 or s[p] <= 0.02:
+				np = mini(np, p + 3)
+				break
 		# Rows: [position, level, direction, half width, white water, in lake].
 		var fall_of := PackedInt32Array()
 		fall_of.resize(np)
 		fall_of.fill(-1)
 		for fr in r.falls:
-			for z in range(fr[0], fr[1]): fall_of[z] = fr[1]
+			for z in range(fr[0], mini(fr[1], np)): fall_of[z] = fr[1]
 		var rows: Array = []
 		var foam := 0.0
 		for p in np:
@@ -199,6 +205,7 @@ static func river_arrays(gen: IslandGen) -> Array:
 		var prev_pos: Vector2 = rows[0][0] if not rows.is_empty() else Vector2.ZERO
 		var along := 0.0
 		var last := Vector3.INF
+		var prev_y := INF
 		for row in rows:
 			var pos: Vector2 = row[0]
 			var dir: Vector2 = row[2]
@@ -206,6 +213,9 @@ static func river_arrays(gen: IslandGen) -> Array:
 			var side := Vector2(-dir.y, dir.x)
 			var y: float = row[1]
 			if rap > 0.5: y = maxf(y, gen.height_at(pos.x, pos.y) + 0.1)
+			# Never above the water just upstream (draped, it climbed walls).
+			y = minf(y, prev_y)
+			prev_y = y
 			from_head += pos.distance_to(prev_pos)
 			prev_pos = pos
 			var spring := smoothstep(0.0, 8.0, from_head) if r.get("spring", true) else 1.0
