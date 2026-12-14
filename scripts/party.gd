@@ -92,10 +92,20 @@ func changed() -> void:
 	if not surf: main.player.can_surf = false
 	elif not main.player.can_surf and not had_surf: main.player.can_surf = true
 	had_surf = surf
+	# Fly mount left the team: come down.
+	var p_: Player = main.player
+	if p_.mount_species != "" and not team.any(func(m): return m.species == p_.mount_species):
+		p_.land()   # over deep water it keeps flying until there's ground
 
 func _process(delta: float) -> void:
 	if follower == null or not is_instance_valid(follower): return
 	var p: Vector3 = main.player.global_position
+	# Riding a flyer: the lead waits in its ball.
+	follower.visible = main.player.mount_species == ""
+	if not follower.visible:
+		follower.position = p
+		trail.clear()
+		return
 	if trail.is_empty() or trail[-1].distance_to(p) > 0.4: trail.append(p)
 	while trail.size() > 4: trail.pop_front()
 	var goal: Vector3 = trail[0]

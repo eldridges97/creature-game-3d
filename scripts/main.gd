@@ -763,7 +763,7 @@ func ground_y(x: float, z: float) -> float:
 
 func _cave_check(delta: float) -> void:
 	cave_cool -= delta
-	if gen == null or player.process_mode == Node.PROCESS_MODE_DISABLED: return
+	if gen == null or player.process_mode == Node.PROCESS_MODE_DISABLED or player.flying: return
 	var p := player.global_position
 	if cave != null:
 		if cave_cool <= 0.0 and cave.down_kind > 0 and Vector2(p.x - cave.down.x, p.z - cave.down.z).length() < 0.6:
@@ -1027,6 +1027,10 @@ func _shot_run() -> void:
 			cam_yaw = cam_yaw_to
 			cam_focus = player.global_position
 			print("FALL drop ", fl[0].y - fl[1].y, " at ", fat)
+		if OS.get_environment("PW3D_FLYER") != "":
+			player.take_off(OS.get_environment("PW3D_FLYER"))
+			player.face_dir = Vector2(float(OS.get_environment("PW3D_FX")) if OS.get_environment("PW3D_FX") != "" else 0.0, 1.0)
+			for f in 60: await get_tree().process_frame
 		for f in 20: await get_tree().process_frame
 		for f in int(OS.get_environment("PW3D_FRAMES")):
 			await RenderingServer.frame_post_draw
@@ -1124,13 +1128,14 @@ func _shot_run() -> void:
 		print("TEST sink worst ", snappedf(worst, 0.01), " m at ", worst_at.round())
 		# Fly: up over the land, out over the sea.
 		player.global_position = from
-		player.flying = true
+		player.take_off("pidgeot")
 		pad.value = Vector2(-1, 0)
 		for f in 60: await get_tree().physics_frame
 		var fp := player.global_position
-		print("TEST fly height above ground ", snappedf(fp.y - maxf(gen.height_at(fp.x, fp.z), 0.0), 0.1))
+		print("TEST fly height above ground ", snappedf(fp.y - maxf(gen.height_at(fp.x, fp.z), 0.0), 0.1), " mount ", player.mount.visible)
 		pad.value = Vector2.ZERO
-		player.flying = false
+		player.global_position = from + Vector3(0, 5, 0)
+		print("TEST fly land ", player.land(), " flying ", player.flying, " mount ", player.mount.visible)
 		player.global_position = from
 		# Test tools: hold Start, shoot each tab, try a few buttons.
 		var st := pad.rect_of("Start").get_center()

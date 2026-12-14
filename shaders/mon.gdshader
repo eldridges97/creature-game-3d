@@ -5,6 +5,7 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 uniform sampler2D tex : source_color, filter_nearest;
 uniform int frame = 4;
 uniform float flip = 0.0;
+uniform float nudge = 0.45;   // toward the camera (a Fly mount moves in front of / behind its rider)
 void vertex() {
 	vec3 base = MODEL_MATRIX[3].xyz;
 	// Upright (not leaning back with the camera) so the head never sinks into a
@@ -13,7 +14,7 @@ void vertex() {
 	vec3 right = normalize(vec3(INV_VIEW_MATRIX[0].x, 0.0, INV_VIEW_MATRIX[0].z));
 	float tall = 1.0 / max(INV_VIEW_MATRIX[1].y, 0.35);
 	vec3 world = base + right * VERTEX.x + vec3(0.0, VERTEX.y * tall, 0.0);
-	world += normalize(INV_VIEW_MATRIX[3].xyz - world) * 0.45;
+	world += normalize(INV_VIEW_MATRIX[3].xyz - world) * nudge;
 	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 	NORMAL = vec3(0.0, 0.0, 1.0);
 }

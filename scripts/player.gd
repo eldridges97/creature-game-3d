@@ -20,6 +20,11 @@ var gen: IslandGen
 var can_surf := false     # a team member knows Surf
 var surfing := false
 var riding := false       # Ride: faster on land
+var mount: MeshInstance3D   # Fly: the flying Pokémon you ride
+var mount_mat: ShaderMaterial
+var mount_species := ""
+const FLY_HEIGHT := 5.0
+const RIDER_LIFT := 1.25   # rider sits on the mount's back
 const WADE_MAX := 0.6   # deeper water stops you (Surf comes later)
 
 func _ready() -> void:
@@ -64,10 +69,11 @@ func _physics_process(delta: float) -> void:
 		var below := 0.0
 		if gen != null and global_position.x >= 0 and global_position.z >= 0 and global_position.x <= IslandGen.SIZE - 1 and global_position.z <= IslandGen.SIZE - 1:
 			below = maxf(gen.height_at(global_position.x, global_position.z), 0.0)
-		global_position.y = lerpf(global_position.y, below + 4.0, minf(1.0, delta * 4.0))
+		global_position.y = lerpf(global_position.y, below + FLY_HEIGHT, minf(1.0, delta * 3.0))
 		velocity = Vector3.ZERO
 		surfing = false
 		_animate(dir, running, delta)
+		_animate_mount(dir, delta)
 		return
 	if noclip:
 		global_position.x += dir.x * speed * delta
@@ -140,3 +146,59 @@ func _animate(dir: Vector2, running: bool, delta: float) -> void:
 	var frame := shown + (4 if step else 0)
 	mat.set_shader_parameter("frame", frame)
 	mat.set_shader_parameter("flip", 1.0 if step and shown < 2 and int(anim_time / 0.32) % 2 == 1 else 0.0)
+
+## Fly: ride a flying Pokémon over land and sea (old game: the mount is drawn
+## under the rider, in front when facing down).
+func take_off(species: String) -> void:
+	if mount == null:
+		var quad := QuadMesh.new()
+		quad.size = Vector2(3.0, 3.0)
+		quad.center_offset = Vector3(0, 1.3, 0)
+		mount = MeshInstance3D.new()
+		mount.mesh = quad
+		mount_mat = ShaderMaterial.new()
+		mount_mat.shader = load("res://shaders/mon.gdshader")
+		mount.material_override = mount_mat
+		mount.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		add_child(mount)
+	mount_species = species
+	mount_mat.set_shader_parameter("tex", PokemonData.texture(species))
+	mount.visible = true
+	mount.position.y = -0.55
+	sprite.position.y = RIDER_LIFT
+	flying = true
+	surfing = false
+
+## Land on the ground below; false (still flying) over deep water without Surf,
+## lava, or off the island.
+func can_land() -> bool:
+	if gen == null: return false
+	var p := global_position
+	var d := gen.water_depth(p.x, p.z)
+	if d >= 90.0: return false
+	return d <= WADE_MAX or can_surf
+
+func land() -> bool:
+	if not can_land(): return false
+	var p := global_position
+	var deep := gen.water_depth(p.x, p.z) > WADE_MAX
+	flying = false
+	surfing = deep
+	global_position.y = gen.height_at(p.x, p.z) + (0.0 if deep else 0.1)
+	velocity = Vector3.ZERO
+	if mount != null: mount.visible = false
+	sprite.position.y = 0.0
+	mount_species = ""
+	return true
+
+func _animate_mount(dir: Vector2, delta: float) -> void:
+	if mount == null or not mount.visible: return
+	var shown := MonActor.screen_facing(face_dir)
+	var flap := int(Time.get_ticks_msec() / (140 if dir.length() > 0.1 else 260)) % 2
+	mount_mat.set_shader_parameter("frame", [4, 2, 0, 0][shown] + flap)
+	mount_mat.set_shader_parameter("flip", 1.0 if shown == 3 else 0.0)
+	# In front of the rider facing the camera, behind otherwise.
+	mount_mat.set_shader_parameter("nudge", 0.75 if shown == 0 else 0.2)
+	var bob := sin(Time.get_ticks_msec() * 0.004) * 0.08
+	mount.position.y = -0.55 + bob
+	sprite.position.y = RIDER_LIFT + bob

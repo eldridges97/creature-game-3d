@@ -226,6 +226,12 @@ func field_moves() -> Array:
 			if not mv in have: have.append(mv)
 	return FIELD_ORDER.filter(func(m): return m in have)
 
+## The first team member that knows Fly.
+func _flyer() -> String:
+	for p in main.party.team:
+		if "FLY" in FieldMoves.moves_for(p.species): return p.species
+	return ""
+
 func _field() -> void:
 	var b := _box(3)
 	_clear(b)
@@ -235,7 +241,15 @@ func _field() -> void:
 		match mv:
 			"SURF": _row(b, "Surf: cross deep water. Walk into it.", [["On" if not main.player.can_surf else "Off", func(): main.player.can_surf = not main.player.can_surf; refresh()]])
 			"RIDE": _row(b, "Ride: move faster on land.", [["On" if not main.player.riding else "Off", func(): main.player.riding = not main.player.riding; refresh()]])
-			"FLY": _row(b, "Fly: back to where you arrived.", [["Fly", func(): toggle(); main.blackout()]])
+			"FLY":
+				var flyer := _flyer()
+				var who := PokemonData.battle_display_name(flyer).capitalize()
+				if main.player.flying and main.player.mount_species != "":
+					_row(b, "Fly: riding %s.%s" % [who, "" if main.player.can_land() else " Find ground to land on."],
+						[["Land", func(): if main.player.land(): toggle(), main.player.can_land()]])
+				else:
+					_row(b, "Fly: ride %s over land and sea." % who,
+						[["Fly", func(): main.player.take_off(flyer); toggle(), main.cave == null]])
 			"FLASH": _row(b, "Flash: light up the dark.", [["On" if main.clock.flash == 0.0 else "Off", func(): main.clock.flash = 1.0 - main.clock.flash; refresh()]])
 			"HEADBUTT", "DIG":
 				_row(b, "%s: Act %s." % [mv.capitalize(), "shakes trees" if mv == "HEADBUTT" else "digs the ground"],
