@@ -609,18 +609,17 @@ func _build_world() -> void:
 		wmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world_root.add_child(wmi)
 	built_water.clear()
-	var falls_arr := TerrainBuilder.falls_arrays(gen)
-	if not falls_arr.is_empty():
-		var fmesh := ArrayMesh.new()
-		fmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, falls_arr)
-		var fmi := MeshInstance3D.new()
-		fmi.mesh = fmesh
-		var fmat := ShaderMaterial.new()
-		fmat.shader = load("res://shaders/falls.gdshader")
-		fmi.material_override = fmat
-		fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		world_root.add_child(fmi)
-		for f in gen.falls: world_root.add_child(_mist(f))
+	# Rivers, falls included: one strip each (TerrainBuilder.river_arrays).
+	var ra := TerrainBuilder.river_arrays(gen)
+	if not ra[0].is_empty():
+		var rmesh := ArrayMesh.new()
+		rmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ra[0])
+		var rmi := MeshInstance3D.new()
+		rmi.mesh = rmesh
+		rmi.material_override = inland
+		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		world_root.add_child(rmi)
+	for f in gen.falls: world_root.add_child(_mist(f))
 	var lava := ShaderMaterial.new()
 	lava.shader = load("res://shaders/lava.gdshader")
 	lava.set_shader_parameter("ground", ground_tex)
