@@ -11,6 +11,7 @@ var follower: MonActor
 var label: Label
 var trail: Array[Vector3] = []
 var had_surf := false
+var had_climb := false
 
 func needs_heal() -> bool:
 	for p in team:
@@ -92,6 +93,10 @@ func changed() -> void:
 	if not surf: main.player.can_surf = false
 	elif not main.player.can_surf and not had_surf: main.player.can_surf = true
 	had_surf = surf
+	var climb := team.any(func(m): return "CLIMB" in FieldMoves.moves_for(m.species))
+	if not climb: main.player.can_climb = false
+	elif not had_climb: main.player.can_climb = true
+	had_climb = climb
 	# Fly mount left the team: come down.
 	var p_: Player = main.player
 	if p_.mount_species != "" and not team.any(func(m): return m.species == p_.mount_species):

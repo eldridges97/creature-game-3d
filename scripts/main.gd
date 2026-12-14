@@ -1005,6 +1005,37 @@ func _test_caves(prefix: String) -> void:
 		cave_cool = 2.0
 		print("TEST cave pos ", player.global_position)
 
+## Test: walk into the nearest 2-8 m cliff with Rock Climb on.
+func _test_climb(from: Vector3) -> void:
+	# Rock Climb: walk into the nearest 2-8 m cliff.
+	var cl := Vector3.ZERO
+	var cd := Vector2.ZERO
+	for r in range(4, 120, 2):
+		for a8 in 16:
+			var dd := Vector2.from_angle(a8 * TAU / 16.0)
+			var c := Vector2(from.x, from.z) + Vector2.from_angle(a8 * 0.7 + r) * r
+			var h0 := gen.height_at(c.x, c.y)
+			var h1 := gen.height_at(c.x + dd.x * 3.0, c.y + dd.y * 3.0)
+			var h2 := gen.height_at(c.x + dd.x * 4.0, c.y + dd.y * 4.0)
+			if h1 - h0 > 1.6 and h1 - h0 < 8.0 and absf(h2 - h1) < 0.3 and gen.water_depth(c.x, c.y) == 0.0 and absf(gen.height_at(c.x - dd.x, c.y - dd.y) - h0) < 0.3:
+				cl = Vector3(c.x, h0 + 0.1, c.y)
+				cd = dd
+				break
+		if cl != Vector3.ZERO: break
+	if cl != Vector3.ZERO:
+		player.global_position = cl
+		player.can_climb = true
+		var sy := sin(MonActor.cam_yaw)
+		var cy := cos(MonActor.cam_yaw)
+		pad.value = Vector2(cd.x * cy - cd.y * sy, cd.x * sy + cd.y * cy)
+		var y0 := player.global_position.y
+		for f in 300:
+			await get_tree().physics_frame
+		pad.value = Vector2.ZERO
+		print("TEST climb from ", snappedf(y0, 0.1), " to ", snappedf(player.global_position.y, 0.1), " at ", cl.round(), " dir ", cd)
+	else:
+		print("TEST climb no cliff found")
+
 ## Test hook: PW3D_SHOT=<prefix> saves screenshots after the island is built
 ## (at the spawn, at a cliff, and an overview), then quits.
 func _shot_run() -> void:
@@ -1044,6 +1075,10 @@ func _shot_run() -> void:
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_CLIMBTEST") != "":
+		await _test_climb(player.global_position)
+		get_tree().quit()
+		return
 	if OS.get_environment("PW3D_CAVETEST") != "":
 		if OS.get_environment("PW3D_CAVETEST") != "2": await _test_caves(prefix)
 		player.global_position = Vector3(gen.spawn.x, gen.height_at(gen.spawn.x, gen.spawn.y) + 0.3, gen.spawn.y)
@@ -1136,6 +1171,8 @@ func _shot_run() -> void:
 		pad.value = Vector2.ZERO
 		player.global_position = from + Vector3(0, 5, 0)
 		print("TEST fly land ", player.land(), " flying ", player.flying, " mount ", player.mount.visible)
+		player.global_position = from
+		await _test_climb(from)
 		player.global_position = from
 		# Test tools: hold Start, shoot each tab, try a few buttons.
 		var st := pad.rect_of("Start").get_center()

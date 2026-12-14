@@ -20,6 +20,10 @@ var gen: IslandGen
 var can_surf := false     # a team member knows Surf
 var surfing := false
 var riding := false       # Ride: faster on land
+var can_climb := false    # a team member knows Rock Climb
+var climb_path: Array = []  # Rock Climb: points still to reach
+var climb_push := 0.0       # how long you've walked into a wall
+const CLIMB_SPEED := 3.0
 var mount: MeshInstance3D   # Fly: the flying Pokémon you ride
 var mount_mat: ShaderMaterial
 var mount_species := ""
@@ -82,6 +86,20 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector3.ZERO
 		_animate(dir, running, delta)
 		return
+	# Rock Climb: up the face, then onto the top.
+	if not climb_path.is_empty():
+		var goal: Vector3 = climb_path[0]
+		var to := goal - global_position
+		var stepv := CLIMB_SPEED * delta
+		if to.length() <= stepv:
+			global_position = goal
+			climb_path.pop_front()
+		else:
+			global_position += to.normalized() * stepv
+		velocity = Vector3.ZERO
+		anim_time += delta
+		_animate(Vector2(to.x, to.z) if Vector2(to.x, to.z).length() > 0.05 else face_dir * 0.5, false, delta)
+		return
 	# Surf: float on deep water (never on lava or past the map's edge).
 	if gen != null and can_surf:
 		var ahead := global_position + Vector3(dir.x, 0, dir.y) * 0.6
@@ -122,6 +140,14 @@ func _physics_process(delta: float) -> void:
 				global_position = Vector3(t.x, y, t.y)
 				velocity = Vector3.ZERO
 				break
+	# Rock Climb: walk into a cliff for a moment to climb it.
+	if can_climb and gen != null and dir.length() > 0.5 and is_on_wall() and Vector2(global_position.x - before.x, global_position.z - before.z).dot(dir.normalized()) < speed * delta * 0.3:
+		climb_push += delta
+		if climb_push > 0.3:
+			climb_push = 0.0
+			_try_climb(dir.normalized())
+	else:
+		climb_push = 0.0
 	# Safety net: never below the ground (rejoin the surface right here).
 	if gen != null:
 		var ground := gen.height_at(global_position.x, global_position.z)
@@ -202,3 +228,22 @@ func _animate_mount(dir: Vector2, delta: float) -> void:
 	var bob := sin(Time.get_ticks_msec() * 0.004) * 0.08
 	mount.position.y = -0.55 + bob
 	sprite.position.y = RIDER_LIFT + bob
+
+## Rock Climb: find the top of the cliff ahead (a flat, dry spot 1-24 m up
+## within 6 m) and set the path: up the face, then onto the top.
+func _try_climb(d: Vector2) -> void:
+	var p := global_position
+	var base := gen.height_at(p.x, p.z)
+	var s := 0.5
+	while s <= 6.0:
+		var q := Vector2(p.x, p.z) + d * s
+		var h := gen.height_at(q.x, q.y)
+		var h2 := gen.height_at(q.x + d.x * 0.6, q.y + d.y * 0.6)
+		if h - base > 1.0 and absf(h2 - h) < 0.3:
+			if h - base > 24.0 or gen.water_depth(q.x + d.x * 0.6, q.y + d.y * 0.6) > WADE_MAX: return
+			var top := Vector2(q.x + d.x * 0.6, q.y + d.y * 0.6)
+			var ty := gen.height_at(top.x, top.y) + 0.05
+			climb_path = [Vector3(q.x - d.x * 0.25, ty + 0.3, q.y - d.y * 0.25), Vector3(top.x, ty, top.y)]
+			face_dir = d
+			return
+		s += 0.25

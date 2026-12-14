@@ -12,6 +12,8 @@ static func moves_for(species: String) -> Array:
 	for t in types:
 		if TYPE_DEFAULT_MOVE.has(t) and not TYPE_DEFAULT_MOVE[t] in result: result.append(TYPE_DEFAULT_MOVE[t])
 	if "WATER" in types and bool(data.get("fully_evolved", false)): result.append("SURF")
+	# Rock Climb (new in 3D): Rock, Ground and Fighting types scale cliffs.
+	if types.any(func(t): return t in ["ROCK", "GROUND", "FIGHTING"]): result.append("CLIMB")
 	for mv in data.get("special", []):
 		if not mv in result: result.append(mv)
 	return result
