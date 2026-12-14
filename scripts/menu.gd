@@ -15,7 +15,7 @@ const ITEM_RULES := {
 	"CHESTO BERRY": {"kind": "status", "status": "SLEEP"}, "RAWST BERRY": {"kind": "status", "status": "BURN"},
 	"BERRY JUICE": {"kind": "heal", "amount": 20}, "MOOMOO MILK": {"kind": "heal", "amount": 100},
 	"REVIVE": {"kind": "revive", "fraction": 0.5}, "MAX REVIVE": {"kind": "revive", "fraction": 1.0}}
-const FIELD_ORDER := ["SURF", "CLIMB", "RIDE", "FLY", "FLASH", "CUT", "SMASH", "HEADBUTT", "DIG"]
+const FIELD_ORDER := ["SURF", "WATERFALL", "CLIMB", "RIDE", "FLY", "FLASH", "CUT", "SMASH", "HEADBUTT", "DIG"]
 
 var main: Node
 var is_open := false
@@ -240,6 +240,7 @@ func _field() -> void:
 	for mv in moves:
 		match mv:
 			"SURF": _row(b, "Surf: cross deep water. Walk into it.", [["On" if not main.player.can_surf else "Off", func(): main.player.can_surf = not main.player.can_surf; refresh()]])
+			"WATERFALL": _row(b, "Waterfall: surf into a waterfall to ride up or down it.")
 			"CLIMB": _row(b, "Rock Climb: walk into a cliff to climb it.", [["On" if not main.player.can_climb else "Off", func(): main.player.can_climb = not main.player.can_climb; refresh()]])
 			"RIDE": _row(b, "Ride: move faster on land.", [["On" if not main.player.riding else "Off", func(): main.player.riding = not main.player.riding; refresh()]])
 			"FLY":

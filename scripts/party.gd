@@ -93,6 +93,7 @@ func changed() -> void:
 	if not surf: main.player.can_surf = false
 	elif not main.player.can_surf and not had_surf: main.player.can_surf = true
 	had_surf = surf
+	main.player.can_waterfall = team.any(func(m): return "WATERFALL" in FieldMoves.moves_for(m.species))
 	var climb := team.any(func(m): return "CLIMB" in FieldMoves.moves_for(m.species))
 	if not climb: main.player.can_climb = false
 	elif not had_climb: main.player.can_climb = true

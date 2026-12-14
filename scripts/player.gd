@@ -21,9 +21,13 @@ var can_surf := false     # a team member knows Surf
 var surfing := false
 var riding := false       # Ride: faster on land
 var can_climb := false    # a team member knows Rock Climb
+var can_waterfall := false  # a team member knows Waterfall
+var swimming := false       # no Surf: swimming a short way through deep water
+const SWIM_REACH := 6.0     # how far from standing ground you can swim
 var climb_path: Array = []  # Rock Climb: points still to reach
 var climb_push := 0.0       # how long you've walked into a wall
 const CLIMB_SPEED := 3.0
+var climb_speed := CLIMB_SPEED
 var mount: MeshInstance3D   # Fly: the flying Pokémon you ride
 var mount_mat: ShaderMaterial
 var mount_species := ""
@@ -90,10 +94,14 @@ func _physics_process(delta: float) -> void:
 	if not climb_path.is_empty():
 		var goal: Vector3 = climb_path[0]
 		var to := goal - global_position
-		var stepv := CLIMB_SPEED * delta
+		var stepv := climb_speed * delta
 		if to.length() <= stepv:
 			global_position = goal
 			climb_path.pop_front()
+			if climb_path.is_empty() and gen != null:
+				var dw := gen.water_depth(goal.x, goal.z)
+				surfing = can_surf and dw > 0.3
+				swimming = not surfing and dw > WADE_MAX
 		else:
 			global_position += to.normalized() * stepv
 		velocity = Vector3.ZERO
@@ -101,20 +109,35 @@ func _physics_process(delta: float) -> void:
 		_animate(Vector2(to.x, to.z) if Vector2(to.x, to.z).length() > 0.05 else face_dir * 0.5, false, delta)
 		return
 	# Surf: float on deep water (never on lava or past the map's edge).
-	if gen != null and can_surf:
+	# Without Surf you can still swim a little: deep water near ground you
+	# could stand on (across a channel, a river or a lake's neck).
+	if gen != null:
 		var ahead := global_position + Vector3(dir.x, 0, dir.y) * 0.6
 		var d := gen.water_depth(ahead.x, ahead.z)
-		var here := gen.water_depth(global_position.x, global_position.z)
-		if surfing or (d > WADE_MAX and d < 90.0):
+		var deep_ahead := d > WADE_MAX and d < 90.0
+		if surfing or swimming or (deep_ahead and (can_surf or _swim_ok(ahead.x, ahead.z))):
 			if d >= 90.0: dir = Vector2.ZERO
-			global_position.x += dir.x * SPEED * 1.2 * delta
-			global_position.z += dir.y * SPEED * 1.2 * delta
-			here = gen.water_depth(global_position.x, global_position.z)
-			surfing = here > 0.3
-			global_position.y = gen.height_at(global_position.x, global_position.z) + here - 0.35 if surfing else gen.height_at(global_position.x, global_position.z) + 0.1
+			if not can_surf and deep_ahead and not _swim_ok(ahead.x, ahead.z): dir = Vector2.ZERO
+			# Up or down a waterfall: only with Waterfall, along the fall.
+			if dir.length() > 0.1 and absf(_surface(ahead.x, ahead.z) - _surface(global_position.x, global_position.z)) > 0.8:
+				if can_waterfall and _try_waterfall(dir.normalized()): return
+				dir = Vector2.ZERO
+			var sp := SPEED * (1.2 if can_surf else 0.6)
+			global_position.x += dir.x * sp * delta
+			global_position.z += dir.y * sp * delta
+			var here := gen.water_depth(global_position.x, global_position.z)
+			var afloat := here > (0.3 if can_surf else WADE_MAX)
+			surfing = afloat and can_surf
+			swimming = afloat and not can_surf
+			var g := gen.height_at(global_position.x, global_position.z)
+			global_position.y = g + here - (0.35 if surfing else 0.75) if afloat else g + 0.1
 			velocity = Vector3.ZERO
 			_animate(dir, false, delta)
 			return
+	# Waterfall from a river's shallows too (a fall's foot is often wading depth).
+	if gen != null and can_waterfall and dir.length() > 0.5 and gen.water_depth(global_position.x, global_position.z) > 0.1:
+		var ah := global_position + Vector3(dir.x, 0, dir.y) * 0.6
+		if absf(_surface(ah.x, ah.z) - _surface(global_position.x, global_position.z)) > 0.8 and _try_waterfall(dir.normalized()): return
 	# Wading slows you down.
 	if gen != null and gen.water_depth(global_position.x, global_position.z) > 0.15:
 		speed *= 0.55
@@ -240,10 +263,46 @@ func _try_climb(d: Vector2) -> void:
 		var h := gen.height_at(q.x, q.y)
 		var h2 := gen.height_at(q.x + d.x * 0.6, q.y + d.y * 0.6)
 		if h - base > 1.0 and absf(h2 - h) < 0.3:
-			if h - base > 24.0 or gen.water_depth(q.x + d.x * 0.6, q.y + d.y * 0.6) > WADE_MAX: return
+			# Not up a waterfall (that's Waterfall's job) or out of water.
+			if h - base > 24.0 or gen.water_depth(q.x + d.x * 0.6, q.y + d.y * 0.6) > 0.05 or gen.water_depth(p.x, p.z) > 0.05: return
 			var top := Vector2(q.x + d.x * 0.6, q.y + d.y * 0.6)
 			var ty := gen.height_at(top.x, top.y) + 0.05
+			climb_speed = CLIMB_SPEED
 			climb_path = [Vector3(q.x - d.x * 0.25, ty + 0.3, q.y - d.y * 0.25), Vector3(top.x, ty, top.y)]
 			face_dir = d
 			return
 		s += 0.25
+
+## Water surface here (ground where dry).
+func _surface(x: float, z: float) -> float:
+	return gen.height_at(x, z) + gen.water_depth(x, z)
+
+## Ground you could stand on (dry or wading depth) within SWIM_REACH.
+func _swim_ok(x: float, z: float) -> bool:
+	if x < 2.0 or z < 2.0 or x > IslandGen.SIZE - 3 or z > IslandGen.SIZE - 3: return false
+	for r: float in [2.0, 4.0, SWIM_REACH]:
+		for a in 16:
+			var q := Vector2(x, z) + Vector2.from_angle(a * TAU / 16.0) * r
+			if gen.water_depth(q.x, q.y) <= WADE_MAX: return true
+	return false
+
+## Waterfall: ride up (or down) the nearest fall you're heading into.
+func _try_waterfall(d: Vector2) -> bool:
+	var p := Vector2(global_position.x, global_position.z)
+	for f in gen.falls:
+		var top: Vector3 = f[0]
+		var foot: Vector3 = f[1]
+		var flow: Vector2 = f[2]
+		var reach: float = f[3] + 2.5
+		var up := d.dot(-flow) > 0.5 and Vector2(foot.x, foot.z).distance_to(p) < reach + 1.5
+		var down := d.dot(flow) > 0.5 and Vector2(top.x, top.z).distance_to(p) < reach
+		if not (up or down): continue
+		var a := foot if up else top
+		var b := top if up else foot
+		var past := Vector2(b.x, b.z) + (-flow if up else flow) * 1.5
+		var py := gen.height_at(past.x, past.y) + maxf(gen.water_depth(past.x, past.y) - 0.35, 0.1)
+		climb_speed = 6.0
+		climb_path = [Vector3(a.x, a.y - 0.35, a.z), Vector3(b.x, b.y - 0.35, b.z), Vector3(past.x, py, past.y)]
+		face_dir = d
+		return true
+	return false

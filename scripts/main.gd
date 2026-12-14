@@ -1005,6 +1005,57 @@ func _test_caves(prefix: String) -> void:
 		cave_cool = 2.0
 		print("TEST cave pos ", player.global_position)
 
+## Screen stick value that walks the world direction w.
+func _pad_for(w: Vector2) -> Vector2:
+	var sy := sin(MonActor.cam_yaw)
+	var cy := cos(MonActor.cam_yaw)
+	return Vector2(w.x * cy - w.y * sy, w.x * sy + w.y * cy)
+
+## Test: ride up the tallest waterfall (with and without Waterfall), then
+## swim out to sea without Surf.
+func _test_water() -> void:
+	var from := Vector3(gen.spawn.x, gen.height_at(gen.spawn.x, gen.spawn.y) + 0.1, gen.spawn.y)
+	player.can_climb = false
+	if not gen.falls.is_empty():
+		var fs := gen.falls.duplicate()
+		fs.sort_custom(func(x, y): return x[0].y - x[1].y > y[0].y - y[1].y)
+		var f: Array = fs[0]
+		var flow: Vector2 = f[2]
+		for wf in [false, true]:
+			var at: Vector2 = Vector2(f[1].x, f[1].z) + flow * 1.5
+			player.global_position = Vector3(at.x, gen.height_at(at.x, at.y) + gen.water_depth(at.x, at.y) - 0.35, at.y)
+			player.can_surf = true
+			player.surfing = true
+			player.can_waterfall = wf
+			pad.value = _pad_for(-flow)
+			for i in 1200: await get_tree().physics_frame
+			pad.value = Vector2.ZERO
+			print("TEST waterfall ", wf, " foot ", snappedf(f[1].y, 0.1), " top ", snappedf(f[0].y, 0.1), " now ", snappedf(player.global_position.y, 0.1), " surfing ", player.surfing)
+	else:
+		print("TEST waterfall none on this island")
+	# Swim: from the spawn straight out to the nearest open sea.
+	player.can_surf = false
+	player.can_waterfall = false
+	player.climb_path.clear()
+	player.surfing = false
+	var best := Vector2.ZERO
+	for r in range(4, 200, 2):
+		for a in 32:
+			var q := Vector2(from.x, from.z) + Vector2.from_angle(a * TAU / 32.0) * r
+			if gen.water_depth(q.x, q.y) > 3.0:
+				best = Vector2.from_angle(a * TAU / 32.0)
+				break
+		if best != Vector2.ZERO: break
+	player.global_position = from
+	pad.value = _pad_for(best)
+	var far := 0.0
+	for i in 900:
+		await get_tree().physics_frame
+		if player.swimming: far = maxf(far, gen.water_depth(player.global_position.x, player.global_position.z))
+	pad.value = Vector2.ZERO
+	print("TEST swim dir ", best, " end depth ", snappedf(gen.water_depth(player.global_position.x, player.global_position.z), 0.1), " deepest ", snappedf(far, 0.1), " swimming ", player.swimming, " out ", snappedf(Vector2(player.global_position.x - from.x, player.global_position.z - from.z).length(), 0.1), " m")
+	player.global_position = from
+
 ## Test: walk into the nearest 2-8 m cliff with Rock Climb on.
 func _test_climb(from: Vector3) -> void:
 	# Rock Climb: walk into the nearest 2-8 m cliff.
@@ -1075,6 +1126,10 @@ func _shot_run() -> void:
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_WATERTEST") != "":
+		await _test_water()
+		get_tree().quit()
+		return
 	if OS.get_environment("PW3D_CLIMBTEST") != "":
 		await _test_climb(player.global_position)
 		get_tree().quit()
@@ -1173,6 +1228,11 @@ func _shot_run() -> void:
 		print("TEST fly land ", player.land(), " flying ", player.flying, " mount ", player.mount.visible)
 		player.global_position = from
 		await _test_climb(from)
+		var surf_was := player.can_surf
+		await _test_water()
+		player.can_surf = surf_was
+		player.surfing = false
+		player.swimming = false
 		player.global_position = from
 		# Test tools: hold Start, shoot each tab, try a few buttons.
 		var st := pad.rect_of("Start").get_center()
