@@ -11,7 +11,6 @@ global uniform float daylight;
 varying vec3 wpos;
 varying vec2 cur;
 varying float swamp;
-varying float rapid;   // 1 - COLOR.a: white water on a river's steep stretches
 
 float ground_h(vec2 w) {
 	vec2 c = clamp(w, vec2(0.0), vec2(size - 1.001));
@@ -46,7 +45,6 @@ void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	cur = COLOR.rg * 2.0 - 1.0;
 	swamp = COLOR.b;
-	rapid = 1.0 - COLOR.a;
 }
 
 void fragment() {
@@ -92,20 +90,8 @@ void fragment() {
 	float lap = 0.05 + 0.04 * sin(TIME * 1.3 + vnoise(p * 0.6) * 6.28);
 	float foam = (1.0 - smoothstep(lap * 0.4, lap + 0.08, depth)) * (1.0 - smoothstep(0.4, 0.8, slope)) * (1.0 - to_sea);
 	foam *= 0.6 + 0.4 * vnoise(p * 3.0 + TIME * 0.3);
-	// Rapids: white streaks racing down the steep stretches.
-	if (rapid > 0.01) {
-		// Along the flow, and down: on a fall the streaks pour down the rock.
-		vec2 sp = vec2(dot(p, vec2(-dir.y, dir.x)), dot(p, dir) - wpos.y * 1.5);
-		float st = vnoise(vec2(sp.x * 2.2, sp.y * 0.7 - TIME * 3.5)) * 0.6 + vnoise(vec2(sp.x * 5.0, sp.y * 1.4 - TIME * 4.5)) * 0.4;
-		foam = max(foam, rapid * smoothstep(0.35, 0.7, st));
-	}
 	col = mix(col, vec3(0.96, 1.0, 1.0), foam);
 	a = mix(a, 0.95, foam);
-	// White water is solid: nothing shows through a fall or rapid.
-	a = mix(a, 1.0, smoothstep(0.3, 0.8, rapid));
-	col = mix(col, mix(vec3(0.80, 0.92, 0.98), vec3(0.62, 0.70, 0.58), swamp), smoothstep(0.5, 1.0, rapid) * (1.0 - foam) * 0.6);
 	ALBEDO = col * daylight;
-	// River strips fade out at their edges (UV.x -1..1; lake grid has 0).
-	a *= 1.0 - smoothstep(0.55, 1.0, abs(UV.x));
 	ALPHA = a * (1.0 - to_sea);
 }

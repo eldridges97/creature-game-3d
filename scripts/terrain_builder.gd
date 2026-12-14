@@ -153,6 +153,7 @@ static func river_arrays(gen: IslandGen) -> Array:
 	var fc := PackedColorArray()
 	var fi := PackedInt32Array()
 	var fu := PackedVector2Array()
+	var fu2 := PackedVector2Array()
 	for r in gen.river_runs:
 		var pts: PackedVector2Array = r.pts
 		var s: PackedFloat32Array = r.s
@@ -191,6 +192,8 @@ static func river_arrays(gen: IslandGen) -> Array:
 					rows.append([pos, y, dir, lerpf(ws[p], ws[p + 1], float(t) / sub), 1.0, false])
 				foam = 1.0
 		var base := fv.size()
+		var along := 0.0
+		var last := Vector3.INF
 		for row in rows:
 			var pos: Vector2 = row[0]
 			var dir: Vector2 = row[2]
@@ -198,12 +201,18 @@ static func river_arrays(gen: IslandGen) -> Array:
 			var side := Vector2(-dir.y, dir.x)
 			var y: float = row[1]
 			if rap > 0.5: y = maxf(y, gen.height_at(pos.x, pos.y) + 0.1)
-			var hw: float = (row[3] + 0.3) * (1.0 - 0.3 * clampf(rap, 0.0, 1.0))
+			var hw: float = row[3] + 0.3
+			# Flow distance: shorter per metre where it races, so the pattern
+			# stretches out and speeds up down rapids and falls.
+			var here := Vector3(pos.x, y, pos.y)
+			if last != Vector3.INF: along += here.distance_to(last) / (1.0 + 3.0 * rap)
+			last = here
 			for e in 3:
 				var x := float(e - 1)
 				var c2 := pos + side * hw * x
 				fv.append(Vector3(c2.x, y, c2.y))
-				fu.append(Vector2(x, 0.0))
+				fu.append(Vector2(x, along))
+				fu2.append(Vector2(hw, 0.0))
 				var spd := (1.0 - 0.5 * absf(x)) * 0.9
 				fc.append(Color(0.5 + 0.5 * dir.x * spd, 0.5 + 0.5 * dir.y * spd, swamp, 1.0 - rap))
 		for q in rows.size() - 1:
@@ -217,5 +226,6 @@ static func river_arrays(gen: IslandGen) -> Array:
 		flat[Mesh.ARRAY_VERTEX] = fv
 		flat[Mesh.ARRAY_COLOR] = fc
 		flat[Mesh.ARRAY_TEX_UV] = fu
+		flat[Mesh.ARRAY_TEX_UV2] = fu2
 		flat[Mesh.ARRAY_INDEX] = fi
 	return [flat]

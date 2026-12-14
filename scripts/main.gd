@@ -616,7 +616,11 @@ func _build_world() -> void:
 		rmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ra[0])
 		var rmi := MeshInstance3D.new()
 		rmi.mesh = rmesh
-		rmi.material_override = inland
+		var rmat := ShaderMaterial.new()
+		rmat.shader = load("res://shaders/river.gdshader")
+		rmat.set_shader_parameter("ground", ground_tex)
+		rmat.set_shader_parameter("size", float(IslandGen.SIZE))
+		rmi.material_override = rmat
 		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world_root.add_child(rmi)
 	for f in gen.falls: world_root.add_child(_mist(f))

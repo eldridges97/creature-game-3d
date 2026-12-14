@@ -828,6 +828,19 @@ func _hydro() -> void:
 			if Vector2(h % SIZE, h / SIZE).distance_to(Vector2(c)) < 50.0 * FEAT: far = false
 		if not far: continue
 		if _river_from(k, recv, lake_level, 30): heads.append(k)
+	# River cells at a lake's own level beside it are the lake (the river
+	# runs out into it there; they showed as a hole at a fall's foot).
+	for pass_n in 4:
+		for k in range(SIZE + 1, n - SIZE - 1):
+			if water_kind[k] != 3: continue
+			for o in offs:
+				var m: int = k + o
+				if water_kind[m] == 2 and water[k] <= water[m] + 0.15:
+					water_kind[k] = 2
+					water[k] = water[m]
+					body_id[k] = body_id[m]
+					flow[k] = Vector2.ZERO
+					break
 
 ## One river from cell k down the drainage. Ends in the sea, a lake (then the
 ## lake's outflow follows), lava, or where it meets another river.
