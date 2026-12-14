@@ -168,6 +168,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	_body_colours()
 	_dry_shallows()
 	_fine()
+	if OS.get_environment("PW3D_NOSLOPES") == "": _slopes()
 	progress = 0.80
 	_pick_spawn()
 	progress = 0.83
@@ -1896,21 +1897,171 @@ func _sites() -> void:
 				if ok: found.append(Vector2i(i, j))
 		if not found.is_empty(): sites[p[0]] = found[rng.randi() % found.size()]
 
+# --- Walkable slopes --------------------------------------------------------
+
+const SLOPE_GAP := 30.0     # metres between worn slopes along the cliffs
+const SLOPE_GRADE := 0.55   # rise per metre (about 29 degrees; the player walks up to 42)
+var slopes: Array = []      # [top Vector2, foot Vector2] per slope
+
+## Worn slopes up the terrace cliffs: every SLOPE_GAP metres or so a cliff
+## gets a gully worn down its face, so every terrace has a way up nearby.
+func _slopes() -> void:
+	slopes.clear()
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(seed_value) + 77
+	var cands := PackedInt32Array()
+	for j in range(8, SIZE - 8, 2):
+		for i in range(8, SIZE - 8, 2):
+			var k := j * SIZE + i
+			if water_kind[k] != 0 or heights[k] < 0.6: continue
+			if heights[k] - minf(minf(heights[k + 2], heights[k - 2]), minf(heights[k + 2 * SIZE], heights[k - 2 * SIZE])) >= 1.5:
+				cands.append(k)
+	# Random order, then keep sites far enough apart (16 m buckets).
+	for a in range(cands.size() - 1, 0, -1):
+		var b := r.randi_range(0, a)
+		var tmp := cands[a]; cands[a] = cands[b]; cands[b] = tmp
+	var taken := {}
+	for k in cands:
+		var i := k % SIZE
+		var j := k / SIZE
+		var bx := i / 16
+		var by := j / 16
+		var near := false
+		for dy in range(-2, 3):
+			for dx in range(-2, 3):
+				for p in taken.get(Vector2i(bx + dx, by + dy), []):
+					if p.distance_to(Vector2(i, j)) < SLOPE_GAP: near = true
+		if near: continue
+		var sl := _slope_at(i, j)
+		if sl.is_empty(): continue
+		taken[Vector2i(bx, by)] = taken.get(Vector2i(bx, by), []) + [Vector2(i, j)]
+		slopes.append(sl)
+		_cut_slope(sl[0], sl[1], sl[2], sl[3])
+
+## The way down from a lip cell: [top, foot, top height, foot height] or [].
+func _slope_at(i: int, j: int) -> Array:
+	var h0 := heights[j * SIZE + i]
+	# Downhill: the lowest of 16 directions 3 m out.
+	var best := Vector2.ZERO
+	var low := h0
+	for a in 16:
+		var d := Vector2.from_angle(a * TAU / 16.0)
+		var q := Vector2(i, j) + d * 3.0
+		var hq := _h_at(q)
+		if hq < low: low = hq; best = d
+	if best == Vector2.ZERO: return []
+	# Back onto the upper flat and out to the foot.
+	var top := Vector2(i, j)
+	for n in 6:
+		var q := top - best
+		if _h_at(q) < _h_at(top) + 0.25 and _h_at(q) > _h_at(top) - 0.25: top = q
+		else: break
+	var foot := Vector2(i, j)
+	for n in 16:
+		var q := foot + best
+		if _h_at(q) < _h_at(foot) - 0.08: foot = q
+		else: break
+	var ht := _h_at(top)
+	var hf := _h_at(foot)
+	var drop := ht - hf
+	if drop < 1.2 or drop > 10.0: return []
+	# The worn slope runs drop / SLOPE_GRADE metres, centred on the cliff.
+	var run := top.distance_to(foot)
+	var extra := maxf(drop / SLOPE_GRADE - run, 0.0) * 0.5
+	top -= best * extra
+	foot += best * extra
+	ht = _h_at(top)
+	hf = _h_at(foot)
+	if ht - hf < 1.0 or (ht - hf) / top.distance_to(foot) > 0.7: return []
+	# Dry, on the island, nothing in the way.
+	var len := top.distance_to(foot)
+	for n in int(len) + 3:
+		var c := top + best * (n - 1.0)
+		for side in [-3.0, 0.0, 3.0]:
+			var q: Vector2 = c + Vector2(-best.y, best.x) * side
+			var qi := int(round(q.x))
+			var qj := int(round(q.y))
+			if qi < 2 or qj < 2 or qi >= SIZE - 2 or qj >= SIZE - 2: return []
+			var k := qj * SIZE + qi
+			if water_kind[k] != 0 or heights[k] < 0.3: return []
+	return [top, foot, ht, hf]
+
+func _h_at(p: Vector2) -> float:
+	return heights[clampi(int(round(p.y)), 0, SIZE - 1) * SIZE + clampi(int(round(p.x)), 0, SIZE - 1)]
+
+## Lay the slope into the drawn heights: an even grade (eased at both ends)
+## 2.6 m wide, blending out to the ground either side.
+func _cut_slope(top: Vector2, foot: Vector2, ht: float, hf: float) -> void:
+	var d := (foot - top).normalized()
+	var side := Vector2(-d.y, d.x)
+	var len := top.distance_to(foot)
+	var lo := Vector2(minf(top.x, foot.x), minf(top.y, foot.y)) - Vector2(4, 4)
+	var hi := Vector2(maxf(top.x, foot.x), maxf(top.y, foot.y)) + Vector2(4, 4)
+	for fj in range(maxi(0, int(lo.y * FINE)), mini(FS, int(hi.y * FINE) + 1)):
+		for fi in range(maxi(0, int(lo.x * FINE)), mini(FS, int(hi.x * FINE) + 1)):
+			var p := Vector2(fi, fj) / float(FINE)
+			var t := (p - top).dot(d)
+			var s := absf((p - top).dot(side))
+			if t < -1.0 or t > len + 1.0 or s > 2.6: continue
+			var u := clampf(t / len, 0.0, 1.0)
+			var y := lerpf(ht, hf, lerpf(u, u * u * (3.0 - 2.0 * u), 0.4))
+			var w := (1.0 - smoothstep(1.3, 2.6, s)) * (1.0 - smoothstep(len, len + 1.0, t)) * (1.0 - smoothstep(0.0, 1.0, -t))
+			var fk := fj * FS + fi
+			if fine_water[fk] > NO_WATER + 1.0: continue
+			fine_heights[fk] = lerpf(fine_heights[fk], y, w)
+	# Coarse heights follow (spawn, caves and placement read them).
+	for j in range(maxi(0, int(lo.y)), mini(SIZE, int(hi.y) + 1)):
+		for i in range(maxi(0, int(lo.x)), mini(SIZE, int(hi.x) + 1)):
+			heights[j * SIZE + i] = fine_heights[j * FINE * FS + i * FINE]
+
 func _pick_spawn() -> void:
 	var main := centers[0] + Vector2(SIZE, SIZE) * 0.5
 	spawn = main
 	# Strict first; looser if the island has no such ground (an arc island
 	# fell back to its centre, inside the volcano's lava).
+	# Never on a patch you can't walk out of (an islet in a deep inlet, a
+	# ledge ringed by cliffs): ban it and look again.
+	var banned := {}
 	for pass_ in [[0.4, 0.9, 0.3], [0.3, 3.0, 0.6], [0.2, LEVELS, 1.2]]:
-		if _spawn_pass(main, pass_[0], pass_[1], pass_[2]): return
+		for tries in 6:
+			if not _spawn_pass(main, pass_[0], pass_[1], pass_[2], banned): break
+			var room := _walk_room(spawn, 4000)
+			if room.size() >= 4000: return
+			for k in room: banned[k] = true
+	# Nothing roomy: the last pick stands.
 
-func _spawn_pass(main: Vector2, lo: float, hi: float, tol: float) -> bool:
+## Cells reachable on foot and back from p (1 m steps, rise 0.9 m at most,
+## wading 0.6 m deep at most), up to limit.
+func _walk_room(p: Vector2, limit: int) -> Array:
+	var st := int(p.y) * SIZE + int(p.x)
+	var seen := {st: true}
+	var q := [st]
+	var at := 0
+	while at < q.size() and q.size() < limit:
+		var k: int = q[at]
+		at += 1
+		var i := k % SIZE
+		for o in [1, -1, SIZE, -SIZE]:
+			var m: int = k + o
+			if m < 0 or m >= SIZE * SIZE or seen.has(m): continue
+			if (o == 1 and i == SIZE - 1) or (o == -1 and i == 0): continue
+			var mx := float(m % SIZE)
+			var mz := float(m / SIZE)
+			if absf(height_at(mx, mz) - height_at(float(i), float(k / SIZE))) > 0.9: continue
+			if water_depth(mx, mz) > 0.6: continue
+			# Half way too (a 0.5 m sea channel between two cells).
+			if water_depth((mx + i) * 0.5, (mz + k / SIZE) * 0.5) > 0.6: continue
+			seen[m] = true
+			q.append(m)
+	return q
+
+func _spawn_pass(main: Vector2, lo: float, hi: float, tol: float, banned := {}) -> bool:
 	var best := INF
 	for j in range(8, SIZE - 8):
 		for i in range(8, SIZE - 8):
 			var k := j * SIZE + i
 			var h := levels[k]
-			if h < lo or h > hi or water_kind[k] != 0 or heights[k] < 0.2:
+			if h < lo or h > hi or water_kind[k] != 0 or heights[k] < 0.2 or banned.has(k):
 				continue
 			var d := Vector2(i, j).distance_to(main)
 			if d >= best: continue
