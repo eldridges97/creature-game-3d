@@ -19,6 +19,7 @@ static func chunk_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
 	var cols := PackedColorArray()
 	var idx := PackedInt32Array()
 	var h := gen.fine_heights
+	var fc := gen.fine_colors   # locals: property reads per vertex contend across threads
 	for j in range(j0, j1 + 1):
 		for i in range(i0, i1 + 1):
 			var k := j * s + i
@@ -28,7 +29,7 @@ static func chunk_arrays(gen: IslandGen, ci: int, cj: int) -> Array:
 			var hu := h[k - s] if j > 0 else h[k]
 			var hd := h[k + s] if j < s - 1 else h[k]
 			normals.append(Vector3(hl - hr, 2.0 * step, hu - hd).normalized())
-			cols.append(gen.fine_colors[k])
+			cols.append(fc[k])
 	for j in j1 - j0:
 		for i in w - 1:
 			var a := j * w + i
@@ -60,6 +61,13 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 	var j1 := mini(j0 + n, s - 1)
 	var fw := gen.fine_water
 	var fh := gen.fine_heights
+	var fl := gen.fine_lava
+	var flow := gen.flow
+	var gid := gen.ground_id
+	const NW := IslandGen.NO_WATER + 1.0
+	const SZ := IslandGen.SIZE
+	const SWM := IslandGen.G.SWAMP_MUD
+	const SWG := IslandGen.G.SWAMP_GRASS
 	var verts := PackedVector3Array()
 	var idx := PackedInt32Array()
 	var cols := PackedColorArray()
@@ -69,10 +77,10 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 		for i in range(i0, i1):
 			var k := j * s + i
 			var corners := [k, k + 1, k + s, k + s + 1]
-			if (gen.fine_lava[k] == 1) != lava: continue
+			if (fl[k] == 1) != lava: continue
 			var wet := false
 			for c in corners:
-				if fw[c] > IslandGen.NO_WATER + 1.0 and fw[c] > fh[c] - 0.05:
+				if fw[c] > NW and fw[c] > fh[c] - 0.05:
 					wet = true
 			if not wet: continue
 			var ids := []
@@ -82,7 +90,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 					var y: float = fw[c]
 					var cx: int = c % s
 					var cy: int = c / s
-					if fw[c] <= IslandGen.NO_WATER + 1.0:
+					if fw[c] <= NW:
 						# Dry edge: tuck just under the nearby surface instead of
 						# hanging down to the foot of a cliff as a sheet.
 						var top := IslandGen.NO_WATER
@@ -92,17 +100,17 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 						# Never above the water either: a high bank hides the edge,
 						# and a dry corner on a cliff top made sawtooth spikes.
 						y = fh[c] - 0.1
-						if top > IslandGen.NO_WATER + 1.0: y = clampf(y, top - 0.3, top)
+						if top > NW: y = clampf(y, top - 0.3, top)
 					verts.append(Vector3(cx * step, y, cy * step))
-					wet_v.append(1 if fw[c] > IslandGen.NO_WATER + 1.0 else 0)
+					wet_v.append(1 if fw[c] > NW else 0)
 					# River current for the water shader (0.5 = still).
-					var ck := clampi(int(round(cy * step)), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(round(cx * step)), 0, IslandGen.SIZE - 1)
-					var fv: Vector2 = gen.flow[ck]
+					var ck := clampi(int(round(cy * step)), 0, SZ - 1) * SZ + clampi(int(round(cx * step)), 0, SZ - 1)
+					var fv: Vector2 = flow[ck]
 					# Swamp water (dark and green) where swamp ground is near.
 					var sw := 0.0
-					for o in [0, 3, -3, 3 * IslandGen.SIZE, -3 * IslandGen.SIZE]:
-						var g: int = gen.ground_id[clampi(ck + o, 0, gen.ground_id.size() - 1)]
-						if g == IslandGen.G.SWAMP_MUD or g == IslandGen.G.SWAMP_GRASS: sw = 1.0
+					for o in [0, 3, -3, 3 * SZ, -3 * SZ]:
+						var g: int = gid[clampi(ck + o, 0, gid.size() - 1)]
+						if g == SWM or g == SWG: sw = 1.0
 					cols.append(Color(0.5 + 0.5 * fv.x, 0.5 + 0.5 * fv.y, sw))
 				ids.append(map[c])
 			# Split along the flatter diagonal. Steep water between wet points is

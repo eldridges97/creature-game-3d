@@ -180,6 +180,27 @@ func generate(new_seed: int, new_type := "") -> void:
 # --- Landmass plans -------------------------------------------------------
 
 ## True if the island is this type or combines it.
+## Runs fn(r0, r1) on row bands across worker threads. fn fills and returns
+## its own arrays for rows r0..r1; band results are joined in order, slot by
+## slot, so the output is the same as one pass.
+func _par_rows(fn: Callable) -> Array:
+	var bands := 16
+	var out := []
+	out.resize(bands)
+	var lock := Mutex.new()
+	var task := WorkerThreadPool.add_group_task(func(b: int):
+		var r: Array = fn.call(SIZE * b / bands, SIZE * (b + 1) / bands)
+		lock.lock()
+		out[b] = r
+		lock.unlock(), bands)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	var res := []
+	for slot in out[0].size():
+		var a = out[0][slot]
+		for b in range(1, bands): a.append_array(out[b][slot])
+		res.append(a)
+	return res
+
 func has(t: String) -> bool:
 	return t in parts
 
@@ -288,42 +309,54 @@ func _fields() -> void:
 	var half := SIZE * 0.5
 	var warp := r_mean * (0.30 if centers.size() == 1 else 0.20)
 	var breach := rng.randf() * TAU
-	for j in SIZE:
-		for i in SIZE:
-			var x := float(i) - half
-			var y := float(j) - half
-			var wx := x + warp_x.get_noise_2d(x, y) * warp
-			var wy := y + warp_y.get_noise_2d(x, y) * warp
-			var e := height_noise.get_noise_2d(wx, wy)
-			var k := j * SIZE + i
-			var h: float
-			if base == "atoll":
-				h = _atoll(Vector2(wx, wy), radii[0], e, gap_noise)
-			elif base == "caldera":
-				h = _caldera(Vector2(wx, wy), radii[0], e, breach)
-			else:
-				var q := INF
-				var nearest := 0
-				for c in centers.size():
-					var qc := Vector2(wx, wy).distance_to(centers[c]) / radii[c]
-					if qc < q:
-						q = qc
-						nearest = c
-				var shape := 1.0 - q * q
-				var core := maxf(0.0, 1.0 - Vector2(x, y).distance_to(centers[nearest]) / (radii[nearest] * 0.45))
-				# Small islands: less noise and a lower sea cut, so the sea does
-				# not swallow them.
-				var small := clampf(1.0 - radii[nearest] / (SIZE * 0.3), 0.0, 1.0)
-				h = 0.6 * shape + amplitude * (1.0 - 0.4 * small) * e - 0.15 + 0.12 * small + bumps[nearest] * core * core
-				# An atoll second piece: a reef ring of islets round the lot,
-				# with a shallow lagoon inside.
-				if has("atoll"):
-					var ring := _atoll(Vector2(wx, wy), SIZE * 0.42, e, gap_noise)
-					if ring > 0.0: h = maxf(h, ring)
-					elif ring > -0.06 and h < 0.0: h = maxf(h, -0.12)
-			levels[k] = h * LEVELS
-			moist[k] = clampf(0.5 + 0.55 * moist_noise.get_noise_2d(x, y) + 0.22 * (x * dry_dir.x + y * dry_dir.y) / r_all + mb, 0.0, 1.0)
-			temp[k] = clampf(0.5 + 0.45 * temp_noise.get_noise_2d(x, y) + pull * (x * warm_dir.x + y * warm_dir.y) / r_all + tb, 0.0, 1.0)
+	var atoll2 := has("atoll")
+	var res := _par_rows(func(r0: int, r1: int) -> Array:
+		var lv := PackedFloat32Array()
+		var mo := PackedFloat32Array()
+		var te := PackedFloat32Array()
+		lv.resize((r1 - r0) * SIZE)
+		mo.resize((r1 - r0) * SIZE)
+		te.resize((r1 - r0) * SIZE)
+		for j in range(r0, r1):
+			for i in SIZE:
+				var x := float(i) - half
+				var y := float(j) - half
+				var wx := x + warp_x.get_noise_2d(x, y) * warp
+				var wy := y + warp_y.get_noise_2d(x, y) * warp
+				var e := height_noise.get_noise_2d(wx, wy)
+				var lk := (j - r0) * SIZE + i
+				var h: float
+				if base == "atoll":
+					h = _atoll(Vector2(wx, wy), radii[0], e, gap_noise)
+				elif base == "caldera":
+					h = _caldera(Vector2(wx, wy), radii[0], e, breach)
+				else:
+					var q := INF
+					var nearest := 0
+					for c in centers.size():
+						var qc := Vector2(wx, wy).distance_to(centers[c]) / radii[c]
+						if qc < q:
+							q = qc
+							nearest = c
+					var shape := 1.0 - q * q
+					var core := maxf(0.0, 1.0 - Vector2(x, y).distance_to(centers[nearest]) / (radii[nearest] * 0.45))
+					# Small islands: less noise and a lower sea cut, so the sea does
+					# not swallow them.
+					var small := clampf(1.0 - radii[nearest] / (SIZE * 0.3), 0.0, 1.0)
+					h = 0.6 * shape + amplitude * (1.0 - 0.4 * small) * e - 0.15 + 0.12 * small + bumps[nearest] * core * core
+					# An atoll second piece: a reef ring of islets round the lot,
+					# with a shallow lagoon inside.
+					if atoll2:
+						var ring := _atoll(Vector2(wx, wy), SIZE * 0.42, e, gap_noise)
+						if ring > 0.0: h = maxf(h, ring)
+						elif ring > -0.06 and h < 0.0: h = maxf(h, -0.12)
+				lv[lk] = h * LEVELS
+				mo[lk] = clampf(0.5 + 0.55 * moist_noise.get_noise_2d(x, y) + 0.22 * (x * dry_dir.x + y * dry_dir.y) / r_all + mb, 0.0, 1.0)
+				te[lk] = clampf(0.5 + 0.45 * temp_noise.get_noise_2d(x, y) + pull * (x * warm_dir.x + y * warm_dir.y) / r_all + tb, 0.0, 1.0)
+		return [lv, mo, te])
+	levels = res[0]
+	moist = res[1]
+	temp = res[2]
 
 ## An atoll: a low ring of sandy islets round a shallow lagoon, broken by
 ## passes.
@@ -486,12 +519,15 @@ func _terrace() -> void:
 	# up to 4 (8 m faces with wide flats between) in rugged country, in big
 	# patches so whole areas read as stepped hills, tall bluffs or plateaus.
 	var step_noise := _noise(14, 1.0 / (220.0 * W), 2)
-	steps.resize(SIZE * SIZE)
-	for j in SIZE:
-		for i in SIZE:
-			var k := j * SIZE + i
-			var v := step_noise.get_noise_2d(i, j) * 0.9 + clampf(levels[k] / LEVELS, 0.0, 1.0) * 0.9 - 0.15
-			steps[k] = 1 if v < 0.1 or levels[k] < 1.5 else (2 if v < 0.35 else (3 if v < 0.6 else 4))
+	steps = _par_rows(func(r0: int, r1: int) -> Array:
+		var st := PackedByteArray()
+		st.resize((r1 - r0) * SIZE)
+		for j in range(r0, r1):
+			for i in SIZE:
+				var k := j * SIZE + i
+				var v := step_noise.get_noise_2d(i, j) * 0.9 + clampf(levels[k] / LEVELS, 0.0, 1.0) * 0.9 - 0.15
+				st[k - r0 * SIZE] = 1 if v < 0.1 or levels[k] < 1.5 else (2 if v < 0.35 else (3 if v < 0.6 else 4))
+		return [st])[0]
 	for j in SIZE:
 		for i in SIZE:
 			var k := j * SIZE + i
@@ -510,12 +546,20 @@ func _terrace() -> void:
 				grads[k] = (src[k - 2 * stride] + src[k - stride] + src[k] + src[k + stride] + src[k + 2 * stride]) * 0.2
 	# Flats are never quite level: a slow rise and fall of up to ~0.6 m.
 	var roll_noise := _noise(17, 1.0 / 45.0, 2)
-	roll.resize(SIZE * SIZE)
-	for j in SIZE:
-		for i in SIZE:
-			var k := j * SIZE + i
-			roll[k] = roll_noise.get_noise_2d(i, j) * 0.9 * smoothstep(0.3, 1.2, levels[k])
-			heights[k] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k]) + roll[k]
+	var rh := _par_rows(func(r0: int, r1: int) -> Array:
+		var ro := PackedFloat32Array()
+		var he := PackedFloat32Array()
+		ro.resize((r1 - r0) * SIZE)
+		he.resize((r1 - r0) * SIZE)
+		for j in range(r0, r1):
+			for i in SIZE:
+				var k := j * SIZE + i
+				var r := roll_noise.get_noise_2d(i, j) * 0.9 * smoothstep(0.3, 1.2, levels[k])
+				ro[k - r0 * SIZE] = r
+				he[k - r0 * SIZE] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k]) + ro[k - r0 * SIZE]   # stored (32-bit) roll, as before
+		return [ro, he])
+	roll = rh[0]
+	heights = rh[1]
 
 func _shape(h: float, grad: float, ramp_n: float, st: int = 1) -> float:
 	if h <= 0.0:
@@ -956,6 +1000,8 @@ func _ground() -> void:
 	strip_id.resize(SIZE * SIZE)
 	var patch := _noise(11, 1.0 / 9.0, 2)
 	var volcanic := is_volcanic()
+	var desert := has("desert")
+	var karst := has("karst")
 	# Haunted woods: a few dark patches inside the forest.
 	var haunt := _noise(12, 1.0 / 40.0, 2)
 	# Cliff rock is picked by the highest ground nearby (8 m blocks, spread
@@ -977,77 +1023,91 @@ func _ground() -> void:
 				for di in range(maxi(bi - 1, 0), mini(bi + 2, nb)):
 					v = maxf(v, bm[dj * nb + di])
 			bx[bj * nb + bi] = v
-	for j in SIZE:
-		for i in SIZE:
-			var k := j * SIZE + i
-			var h := levels[k]
-			var t := temp[k] - heights[k] * LAPSE + 0.05 * _edge_t.get_noise_2d(i, j)
-			var m := moist[k] + 0.07 * _edge_m.get_noise_2d(i, j)
-			var n := patch.get_noise_2d(i, j)
-			var g := G.MEADOW
-			if water_kind[k] == 1:
-				g = G.SAND
-			elif water_kind[k] >= 2 or carve[k] > 0.3:
-				g = G.MUDFLAT
-			elif h < 0.3:
-				g = G.SNOW if t < 0.18 else (G.SALT if has("desert") and n > 0.3 else G.SAND)
-			elif volcanic and h > LEVELS * 0.85:
-				# Crater rim: warm rock and ash even on a cold island.
-				g = G.VOLCANO if n > -0.2 else G.ASH
-			elif t < 0.14:
-				g = G.ICE if n > 0.55 else G.SNOW
-			elif t < 0.27:
-				g = G.TAIGA
-			elif volcanic and h > LEVELS * 0.75:
-				g = G.VOLCANO if n > -0.2 else G.ASH
-			elif volcanic and h > LEVELS * 0.6:
-				g = G.ASH
-			elif t > 0.55 and m < 0.42 and h > LEVELS * 0.45:
-				# Dry high ground (mesa and butte tops): red rock and sand.
-				g = G.BADLANDS if n > -0.55 else G.DESERT
-			elif h > LEVELS * 0.72:
-				g = G.FLOOR
-			elif h > LEVELS * 0.6:
-				g = G.ALPINE
-			elif t > 0.6 and m < 0.36:
-				g = G.BADLANDS if h > 1.6 * LV and n > 0.1 else G.DESERT
-			elif t > 0.58 and m < 0.48:
-				g = G.SAVANNA
-			elif m > 0.74 and h < 1.6 * LV:
-				g = G.SWAMP_MUD if n > 0.25 else G.SWAMP_GRASS
-			elif m > 0.58:
-				g = G.HAUNTED if haunt.get_noise_2d(i, j) > 0.5 and t < 0.55 else G.TALL
-			elif n > 0.62:
-				g = G.DIRT
-			if has("karst") and h > 2.0 * LV and tower[k] == 1: g = G.FLOOR
-			# Desert islands: savanna turns to dunes (old game's).
-			if has("desert") and g == G.SAVANNA: g = G.DESERT
-			# Islets keep their own ground.
-			match zone[k]:
-				ZONE.SANDBAR: if water_kind[k] == 0: g = G.SAND
-				ZONE.ROCK_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.FLOOR
-				ZONE.VOLCANO_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.VOLCANO if n > -0.1 else G.ASH
-				ZONE.ICEBERG: if water_kind[k] == 0: g = G.ICE if n > -0.3 else G.SNOW
-			ground_id[k] = g
-			# Cliff rock from the smooth climate only (no patch noise), so one
-			# face keeps one rock instead of alternating stripes of two.
-			var h_top := bx[(j / 8) * nb + i / 8]
-			var t0 := temp[k] - h_top * LEVEL_H * LAPSE
-			var m0 := moist[k]
-			var s := 0
-			h = h_top
-			# Water cells too: their channel walls showed forest earth in
-			# deserts and on volcanoes.
-			if volcanic and h > LEVELS * 0.6: s = 6
-			elif t0 < 0.16: s = 3
-			elif has("karst") and h > 2.0 * LV and tower[k] == 1: s = 7
-			elif t0 > 0.55 and m0 < 0.42 and h > LEVELS * 0.45: s = 5
-			elif h > LEVELS * 0.6 or t0 < 0.27: s = 7
-			elif t0 > 0.6 and m0 < 0.36: s = 5 if h > 1.6 * LV else 1
-			elif t0 > 0.58 and m0 < 0.48: s = 1
-			elif m0 > 0.74 and h < 1.6 * LV: s = 2
-			if s == 0 and h < 1.6 * LV and _near_sea(i, j): s = 4
-			strip_id[k] = s
+	var gs := _par_rows(func(r0: int, r1: int) -> Array:
+		var gi := PackedByteArray()
+		var si := PackedByteArray()
+		gi.resize((r1 - r0) * SIZE)
+		si.resize((r1 - r0) * SIZE)
+		for j in range(r0, r1):
+			for i in SIZE:
+				var k := j * SIZE + i
+				var h := levels[k]
+				var g := G.MEADOW
+				var t := 0.0
+				var m := 0.0
+				var n := 0.0
+				if water_kind[k] != 1:
+					t = temp[k] - heights[k] * LAPSE + 0.05 * _edge_t.get_noise_2d(i, j)
+					m = moist[k] + 0.07 * _edge_m.get_noise_2d(i, j)
+					n = patch.get_noise_2d(i, j)
+				if water_kind[k] == 1:
+					g = G.SAND
+				elif water_kind[k] >= 2 or carve[k] > 0.3:
+					g = G.MUDFLAT
+				elif h < 0.3:
+					g = G.SNOW if t < 0.18 else (G.SALT if desert and n > 0.3 else G.SAND)
+				elif volcanic and h > LEVELS * 0.85:
+					# Crater rim: warm rock and ash even on a cold island.
+					g = G.VOLCANO if n > -0.2 else G.ASH
+				elif t < 0.14:
+					g = G.ICE if n > 0.55 else G.SNOW
+				elif t < 0.27:
+					g = G.TAIGA
+				elif volcanic and h > LEVELS * 0.75:
+					g = G.VOLCANO if n > -0.2 else G.ASH
+				elif volcanic and h > LEVELS * 0.6:
+					g = G.ASH
+				elif t > 0.55 and m < 0.42 and h > LEVELS * 0.45:
+					# Dry high ground (mesa and butte tops): red rock and sand.
+					g = G.BADLANDS if n > -0.55 else G.DESERT
+				elif h > LEVELS * 0.72:
+					g = G.FLOOR
+				elif h > LEVELS * 0.6:
+					g = G.ALPINE
+				elif t > 0.6 and m < 0.36:
+					g = G.BADLANDS if h > 1.6 * LV and n > 0.1 else G.DESERT
+				elif t > 0.58 and m < 0.48:
+					g = G.SAVANNA
+				elif m > 0.74 and h < 1.6 * LV:
+					g = G.SWAMP_MUD if n > 0.25 else G.SWAMP_GRASS
+				elif m > 0.58:
+					g = G.HAUNTED if haunt.get_noise_2d(i, j) > 0.5 and t < 0.55 else G.TALL
+				elif n > 0.62:
+					g = G.DIRT
+				if karst and h > 2.0 * LV and tower[k] == 1: g = G.FLOOR
+				# Desert islands: savanna turns to dunes (old game's).
+				if desert and g == G.SAVANNA: g = G.DESERT
+				# Islets keep their own ground.
+				match zone[k]:
+					ZONE.SANDBAR: if water_kind[k] == 0: g = G.SAND
+					ZONE.ROCK_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.FLOOR
+					ZONE.VOLCANO_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.VOLCANO if n > -0.1 else G.ASH
+					ZONE.ICEBERG: if water_kind[k] == 0: g = G.ICE if n > -0.3 else G.SNOW
+				gi[k - r0 * SIZE] = g
+				# Cliff rock from the smooth climate only (no patch noise), so one
+				# face keeps one rock instead of alternating stripes of two.
+				var h_top := bx[(j / 8) * nb + i / 8]
+				var t0 := temp[k] - h_top * LEVEL_H * LAPSE
+				var m0 := moist[k]
+				var s := 0
+				h = h_top
+				# Water cells too: their channel walls showed forest earth in
+				# deserts and on volcanoes.
+				if volcanic and h > LEVELS * 0.6: s = 6
+				elif t0 < 0.16: s = 3
+				elif karst and h > 2.0 * LV and tower[k] == 1: s = 7
+				elif t0 > 0.55 and m0 < 0.42 and h > LEVELS * 0.45: s = 5
+				elif h > LEVELS * 0.6 or t0 < 0.27: s = 7
+				elif t0 > 0.6 and m0 < 0.36: s = 5 if h > 1.6 * LV else 1
+				elif t0 > 0.58 and m0 < 0.48: s = 1
+				elif m0 > 0.74 and h < 1.6 * LV: s = 2
+				if s == 0 and h < 1.6 * LV:
+					# Sea 6 m off on any side (was _near_sea; inline for speed).
+					if (i >= 6 and water_kind[k - 6] == 1) or (i < SIZE - 6 and water_kind[k + 6] == 1) or (j >= 6 and water_kind[k - 6 * SIZE] == 1) or (j < SIZE - 6 and water_kind[k + 6 * SIZE] == 1): s = 4
+				si[k - r0 * SIZE] = s
+		return [gi, si])
+	ground_id = gs[0]
+	strip_id = gs[1]
 
 ## Glaciers (old game's): on cold islands, two or three tongues of blue
 ## ice flowing from the snowy heights down to the sea.
@@ -1332,9 +1392,6 @@ func _near_sea(i: int, j: int) -> bool:
 
 # --- Render grid ----------------------------------------------------------
 
-## FINE samples per metre: levels, gradient, carving and colour are
-## interpolated and the terrace shape applied again at this detail, so cliff
-## faces are half a metre wide.
 ## River water standing over an open edge (sea or ground well below it
 ## right beside) has nothing holding it up: drawn, it was a pale slab hanging
 ## on a ledge by a waterfall. A fall's own chute keeps its water.
@@ -1378,10 +1435,17 @@ func _dry_shallows() -> void:
 	reach.resize(SIZE * SIZE)
 	reach.fill(-1)
 	var queue: Array[int] = []
+	# Deep sea is reach 0; the search starts only from its edge (cells
+	# inside it have no shallow neighbour to reach).
 	for k in SIZE * SIZE:
 		if water_kind[k] == 1 and heights[k] < -0.6:
 			reach[k] = 0
-			queue.append(k)
+	for j in range(1, SIZE - 1):
+		for i in range(1, SIZE - 1):
+			var k := j * SIZE + i
+			if reach[k] != 0: continue
+			if reach[k + 1] != 0 or reach[k - 1] != 0 or reach[k + SIZE] != 0 or reach[k - SIZE] != 0:
+				queue.append(k)
 	var head := 0
 	while head < queue.size():
 		var k: int = queue[head]
@@ -1398,13 +1462,44 @@ func _dry_shallows() -> void:
 			heights[k] = 0.25
 			if ground_id[k] != G.SAND and ground_id[k] != G.MUDFLAT: ground_id[k] = G.SAND
 
+## FINE samples per metre: levels, gradient, carving and colour are
+## interpolated and the terrace shape applied again at this detail, so cliff
+## faces are half a metre wide.
 func _fine() -> void:
-	fine_heights.resize(FS * FS)
-	fine_colors.resize(FS * FS)
-	fine_water.resize(FS * FS)
-	fine_lava.resize(FS * FS)
+	# Row bands on worker threads (each fills its own arrays; joined in
+	# order, so the result is the same as one pass).
+	var bands := 16
+	_fine_out.resize(bands)
+	var task := WorkerThreadPool.add_group_task(_fine_band.bind(bands), bands)
+	WorkerThreadPool.wait_for_group_task_completion(task)
+	fine_heights = PackedFloat32Array()
+	fine_colors = PackedColorArray()
+	fine_water = PackedFloat32Array()
+	fine_lava = PackedByteArray()
+	for b in bands:
+		var o: Array = _fine_out[b]
+		fine_heights.append_array(o[0])
+		fine_colors.append_array(o[1])
+		fine_water.append_array(o[2])
+		fine_lava.append_array(o[3])
+	_fine_out.clear()
+
+var _fine_out: Array = []
+var _fine_lock := Mutex.new()
+
+func _fine_band(b: int, bands: int) -> void:
+	var r0 := FS * b / bands
+	var r1 := FS * (b + 1) / bands
+	var bh := PackedFloat32Array()
+	var bc := PackedColorArray()
+	var bw := PackedFloat32Array()
+	var bl := PackedByteArray()
+	bh.resize((r1 - r0) * FS)
+	bc.resize((r1 - r0) * FS)
+	bw.resize((r1 - r0) * FS)
+	bl.resize((r1 - r0) * FS)
 	var inv := 1.0 / FINE
-	for fj in FS:
+	for fj in range(r0, r1):
 		var y := fj * inv
 		var j0 := mini(int(y), SIZE - 2)
 		var ty := y - j0
@@ -1421,37 +1516,55 @@ func _fine() -> void:
 			var k2 := k + SIZE
 			var k3 := k + SIZE + 1
 			var h := levels[k] * w0 + levels[k1] * w1 + levels[k2] * w2 + levels[k3] * w3
-			var g := grads[k] * w0 + grads[k1] * w1 + grads[k2] * w2 + grads[k3] * w3
 			var cv := carve[k] * w0 + carve[k1] * w1 + carve[k2] * w2 + carve[k3] * w3
 			var rl := roll[k] * w0 + roll[k1] * w1 + roll[k2] * w2 + roll[k3] * w3
-			var fk := fj * FS + fi
-			var near := (j0 + int(ty + 0.5)) * SIZE + i0 + int(tx + 0.5)
-			# Where the corners differ in steps per cliff, blend their shapes
-			# (the nearest cell's alone drew 1 m stairs along the border).
-			var rn := _ramp_noise.get_noise_2d(x, y)
+			var fk := (fj - r0) * FS + fi
 			var sh: float
-			if steps[k] == steps[k1] and steps[k] == steps[k2] and steps[k] == steps[k3]:
-				sh = _shape(h, g, rn, steps[k])
+			if h <= 0.0:
+				sh = h * 3.0   # _shape below sea level (no noise or cliff needed)
 			else:
-				sh = _shape(h, g, rn, steps[k]) * w0 + _shape(h, g, rn, steps[k1]) * w1 + _shape(h, g, rn, steps[k2]) * w2 + _shape(h, g, rn, steps[k3]) * w3
-			fine_heights[fk] = sh + rl - cv
-			fine_colors[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
+				var g := grads[k] * w0 + grads[k1] * w1 + grads[k2] * w2 + grads[k3] * w3
+				# Where the corners differ in steps per cliff, blend their shapes
+				# (the nearest cell's alone drew 1 m stairs along the border).
+				var rn := _ramp_noise.get_noise_2d(x, y)
+				var s0 := steps[k]
+				if s0 == steps[k1] and s0 == steps[k2] and s0 == steps[k3]:
+					sh = _shape(h, g, rn, s0)
+				else:
+					sh = _shape(h, g, rn, s0) * w0 + _shape(h, g, rn, steps[k1]) * w1 + _shape(h, g, rn, steps[k2]) * w2 + _shape(h, g, rn, steps[k3]) * w3
+			var fh := sh + rl - cv
+			bc[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
+			var q0 := water_kind[k]
+			var q1 := water_kind[k1]
+			var q2 := water_kind[k2]
+			var q3 := water_kind[k3]
+			if q0 == 1 and q1 == 1 and q2 == 1 and q3 == 1:
+				# Open sea: no inland water, lava or dry-land floor.
+				bh[fk] = fh
+				bw[fk] = NO_WATER
+				bl[fk] = 0
+				continue
 			var wy := 0.0
 			var ww := 0.0
-			if water_kind[k] >= 2: wy += water[k] * w0; ww += w0
-			if water_kind[k1] >= 2: wy += water[k1] * w1; ww += w1
-			if water_kind[k2] >= 2: wy += water[k2] * w2; ww += w2
-			if water_kind[k3] >= 2: wy += water[k3] * w3; ww += w3
-			fine_water[fk] = wy / ww if ww > 0.0 else NO_WATER
+			if q0 >= 2: wy += water[k] * w0; ww += w0
+			if q1 >= 2: wy += water[k1] * w1; ww += w1
+			if q2 >= 2: wy += water[k2] * w2; ww += w2
+			if q3 >= 2: wy += water[k3] * w3; ww += w3
+			var fw := wy / ww if ww > 0.0 else NO_WATER
+			bw[fk] = fw
 			# Mostly under a lake or river: keep the bed below the surface so
 			# no ground pokes through the shallows.
 			if ww > 0.7:
-				fine_heights[fk] = minf(fine_heights[fk], fine_water[fk] - 0.12)
-			fine_lava[fk] = 1 if water_kind[k] == 4 or water_kind[k1] == 4 or water_kind[k2] == 4 or water_kind[k3] == 4 else 0
+				fh = minf(fh, fw - 0.12)
+			bl[fk] = 1 if q0 == 4 or q1 == 4 or q2 == 4 or q3 == 4 else 0
 			# Dry land all round never dips under the sea (the sea showed
 			# through as a white band at some cliff feet).
-			if water_kind[k] == 0 and water_kind[k1] == 0 and water_kind[k2] == 0 and water_kind[k3] == 0 and heights[k] > 0.2:
-				fine_heights[fk] = maxf(fine_heights[fk], 0.08)
+			if q0 == 0 and q1 == 0 and q2 == 0 and q3 == 0 and heights[k] > 0.2:
+				fh = maxf(fh, 0.08)
+			bh[fk] = fh
+	_fine_lock.lock()
+	_fine_out[b] = [bh, bc, bw, bl]
+	_fine_lock.unlock()
 
 ## Up to three cave mouths at the foot of tall cliffs, facing any way, on
 ## rocky, snowy or volcanic ground, far apart.

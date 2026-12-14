@@ -427,12 +427,22 @@ func _launch(wx: int, wy: int, t: String) -> void:
 	job_task = WorkerThreadPool.add_task(func():
 		var g: IslandGen = j.gen
 		g.generate(s, t)
-		for cj in n:
-			for ci in n:
-				j.chunks.append(TerrainBuilder.chunk_arrays(g, ci, cj))
-				j.water.append(TerrainBuilder.water_arrays(g, ci, cj))
-				j.lava.append(TerrainBuilder.water_arrays(g, ci, cj, true))
-				j.built += 1
+		# Chunk meshes on all cores (each fills its own slot, in order).
+		j.chunks.resize(n * n)
+		j.water.resize(n * n)
+		j.lava.resize(n * n)
+		var lock := Mutex.new()
+		var grp := WorkerThreadPool.add_group_task(func(c: int):
+			var ch := TerrainBuilder.chunk_arrays(g, c % n, c / n)
+			var wa := TerrainBuilder.water_arrays(g, c % n, c / n)
+			var la := TerrainBuilder.water_arrays(g, c % n, c / n, true)
+			lock.lock()
+			j.chunks[c] = ch
+			j.water[c] = wa
+			j.lava[c] = la
+			j.built += 1
+			lock.unlock(), n * n)
+		WorkerThreadPool.wait_for_group_task_completion(grp)
 		gen_ms = Time.get_ticks_msec() - start)
 
 ## Surfing near the edge builds the next island in the background; crossing
