@@ -1057,7 +1057,7 @@ func _test_water() -> void:
 	player.global_position = from
 
 ## Test: walk into the nearest 2-8 m cliff with Rock Climb on.
-func _test_climb(from: Vector3) -> void:
+func _test_climb(from: Vector3, stop_at := 0) -> void:
 	# Rock Climb: walk into the nearest 2-8 m cliff.
 	var cl := Vector3.ZERO
 	var cd := Vector2.ZERO
@@ -1082,6 +1082,11 @@ func _test_climb(from: Vector3) -> void:
 		var y0 := player.global_position.y
 		for f in 300:
 			await get_tree().physics_frame
+			if stop_at > 0 and not player.climb_path.is_empty():
+				for g in stop_at: await get_tree().physics_frame
+				cam_focus = player.global_position
+				player.set_physics_process(false)
+				return
 		pad.value = Vector2.ZERO
 		print("TEST climb from ", snappedf(y0, 0.1), " to ", snappedf(player.global_position.y, 0.1), " at ", cl.round(), " dir ", cd)
 	else:
@@ -1109,6 +1114,28 @@ func _shot_run() -> void:
 			cam_yaw = cam_yaw_to
 			cam_focus = player.global_position
 			print("FALL drop ", fl[0].y - fl[1].y, " at ", fat)
+		var pose := OS.get_environment("PW3D_POSE")
+		if pose == "surf" or pose == "swim":
+			var sp0 := Vector2(player.global_position.x, player.global_position.z)
+			var spot := sp0
+			for r in range(2, 200):
+				for a in 24:
+					var q := sp0 + Vector2.from_angle(a * TAU / 24.0) * r
+					if gen.water_depth(q.x, q.y) > (1.5 if pose == "surf" else 0.8) and (pose == "surf" or player._swim_ok(q.x, q.y)):
+						spot = q
+						break
+				if spot != sp0: break
+			player.can_surf = pose == "surf"
+			player.surf_species = "lapras" if pose == "surf" else ""
+			player.global_position = Vector3(spot.x, gen.height_at(spot.x, spot.y) + gen.water_depth(spot.x, spot.y) - 0.4, spot.y)
+			player.surfing = pose == "surf"
+			player.swimming = pose == "swim"
+			cam_focus = player.global_position
+			pad.value = Vector2(0.3, 0.0)
+			for f in 20: await get_tree().physics_frame
+			pad.value = Vector2.ZERO
+		if pose == "climb":
+			await _test_climb(player.global_position, 40)
 		if OS.get_environment("PW3D_FLYER") != "":
 			player.take_off(OS.get_environment("PW3D_FLYER"))
 			player.face_dir = Vector2(float(OS.get_environment("PW3D_FX")) if OS.get_environment("PW3D_FX") != "" else 0.0, 1.0)

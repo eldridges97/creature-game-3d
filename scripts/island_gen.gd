@@ -2009,6 +2009,17 @@ func _cut_slope(top: Vector2, foot: Vector2, ht: float, hf: float) -> void:
 			var fk := fj * FS + fi
 			if fine_water[fk] > NO_WATER + 1.0: continue
 			fine_heights[fk] = lerpf(fine_heights[fk], y, w)
+	# A worn path up the middle (grass to earth, snow to rock), so a slope
+	# reads from a distance.
+	var wear := {G.MEADOW: G.DIRT, G.TALL: G.DIRT, G.SAVANNA: G.DIRT, G.ALPINE: G.DIRT, G.TAIGA: G.DIRT,
+		G.HAUNTED: G.DIRT, G.SWAMP_GRASS: G.SWAMP_MUD, G.SNOW: G.FLOOR}
+	for j in range(maxi(0, int(lo.y)), mini(SIZE, int(hi.y) + 1)):
+		for i in range(maxi(0, int(lo.x)), mini(SIZE, int(hi.x) + 1)):
+			var v := Vector2(i, j) - top
+			var t := v.dot(d)
+			if t < -0.5 or t > len + 0.5 or absf(v.dot(side)) > 0.75: continue
+			var gk := j * SIZE + i
+			if wear.has(ground_id[gk]): ground_id[gk] = wear[ground_id[gk]]
 	# Coarse heights follow (spawn, caves and placement read them).
 	for j in range(maxi(0, int(lo.y)), mini(SIZE, int(hi.y) + 1)):
 		for i in range(maxi(0, int(lo.x)), mini(SIZE, int(hi.x) + 1)):

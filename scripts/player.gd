@@ -25,12 +25,17 @@ var can_waterfall := false  # a team member knows Waterfall
 var swimming := false       # no Surf: swimming a short way through deep water
 const SWIM_REACH := 6.0     # how far from standing ground you can swim
 var climb_path: Array = []  # Rock Climb: points still to reach
+var velocity_hint := 0.0   # how fast you moved last frame (ripples)
 var climb_push := 0.0       # how long you've walked into a wall
 const CLIMB_SPEED := 3.0
 var climb_speed := CLIMB_SPEED
 var mount: MeshInstance3D   # Fly: the flying Pokémon you ride
 var mount_mat: ShaderMaterial
 var mount_species := ""
+var surf_species := ""      # Surf: the first team member that knows it
+var mount_tex_for := ""
+var mount_four := false
+var ripple: MeshInstance3D  # rings on the water round you when afloat
 const FLY_HEIGHT := 5.0
 const RIDER_LIFT := 1.25   # rider sits on the mount's back
 const WADE_MAX := 0.6   # deeper water stops you (Surf comes later)
@@ -105,8 +110,15 @@ func _physics_process(delta: float) -> void:
 		else:
 			global_position += to.normalized() * stepv
 		velocity = Vector3.ZERO
-		anim_time += delta
-		_animate(Vector2(to.x, to.z) if Vector2(to.x, to.z).length() > 0.05 else face_dir * 0.5, false, delta)
+		if climb_speed == CLIMB_SPEED:
+			# Rock Climb: face the wall, hand over hand (quick steps, both
+			# legs, a pull up on each).
+			_animate(face_dir * 0.5, true, delta * 1.5)
+			sprite.position.y = absf(sin(anim_time * 9.8)) * 0.12
+		else:
+			_animate(Vector2(to.x, to.z) if Vector2(to.x, to.z).length() > 0.05 else face_dir * 0.5, false, delta)
+			_surf_visuals(Vector2(to.x, to.z))
+		if climb_path.is_empty() and climb_speed == CLIMB_SPEED: sprite.position.y = 0.0
 		return
 	# Surf: float on deep water (never on lava or past the map's edge).
 	# Without Surf you can still swim a little: deep water near ground you
@@ -123,6 +135,7 @@ func _physics_process(delta: float) -> void:
 				if can_waterfall and _try_waterfall(dir.normalized()): return
 				dir = Vector2.ZERO
 			var sp := SPEED * (1.2 if can_surf else 0.6)
+			velocity_hint = dir.length() * sp
 			global_position.x += dir.x * sp * delta
 			global_position.z += dir.y * sp * delta
 			var here := gen.water_depth(global_position.x, global_position.z)
@@ -133,7 +146,12 @@ func _physics_process(delta: float) -> void:
 			global_position.y = g + here - (0.35 if surfing else 0.75) if afloat else g + 0.1
 			velocity = Vector3.ZERO
 			_animate(dir, false, delta)
+			_surf_visuals(dir)
 			return
+	if surfing or swimming or (mount != null and mount.visible) or (ripple != null and ripple.visible):
+		surfing = false
+		swimming = false
+		_surf_visuals(dir)
 	# Waterfall from a river's shallows too (a fall's foot is often wading depth).
 	if gen != null and can_waterfall and dir.length() > 0.5 and gen.water_depth(global_position.x, global_position.z) > 0.1:
 		var ah := global_position + Vector3(dir.x, 0, dir.y) * 0.6
@@ -199,6 +217,17 @@ func _animate(dir: Vector2, running: bool, delta: float) -> void:
 ## Fly: ride a flying Pokémon over land and sea (old game: the mount is drawn
 ## under the rider, in front when facing down).
 func take_off(species: String) -> void:
+	_ensure_mount()
+	mount_species = species
+	mount_four = MonActor.use_sheet(mount_mat, mount.mesh, species)
+	mount_tex_for = species
+	mount.visible = true
+	mount.position.y = -0.55
+	sprite.position.y = RIDER_LIFT
+	flying = true
+	surfing = false
+
+func _ensure_mount() -> void:
 	if mount == null:
 		var quad := QuadMesh.new()
 		quad.size = Vector2(3.0, 3.0)
@@ -210,13 +239,6 @@ func take_off(species: String) -> void:
 		mount.material_override = mount_mat
 		mount.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		add_child(mount)
-	mount_species = species
-	mount_mat.set_shader_parameter("tex", PokemonData.texture(species))
-	mount.visible = true
-	mount.position.y = -0.55
-	sprite.position.y = RIDER_LIFT
-	flying = true
-	surfing = false
 
 ## Land on the ground below; false (still flying) over deep water without Surf,
 ## lava, or off the island.
@@ -240,17 +262,37 @@ func land() -> bool:
 	mount_species = ""
 	return true
 
+## Surf: ride your Water Pokémon, half in the water (as in the old game).
+func _surf_visuals(dir: Vector2) -> void:
+	var on := surfing and surf_species != ""
+	if on:
+		_ensure_mount()
+		if mount_tex_for != surf_species:
+			mount_four = MonActor.use_sheet(mount_mat, mount.mesh, surf_species)
+			mount_tex_for = surf_species
+		mount.visible = true
+		_animate_mount(dir, 0.0)
+	elif mount != null and mount.visible and not flying:
+		mount.visible = false
+		sprite.position.y = 0.0
+		mount_tex_for = ""
+	_ripples()
+
 func _animate_mount(dir: Vector2, delta: float) -> void:
 	if mount == null or not mount.visible: return
 	var shown := MonActor.screen_facing(face_dir)
-	var flap := int(Time.get_ticks_msec() / (140 if dir.length() > 0.1 else 260)) % 2
-	mount_mat.set_shader_parameter("frame", [4, 2, 0, 0][shown] + flap)
-	mount_mat.set_shader_parameter("flip", 1.0 if shown == 3 else 0.0)
+	var flap := int(Time.get_ticks_msec() / (140 if dir.length() > 0.1 else 260)) % 4
+	MonActor.show_frame(mount_mat, mount_four, shown, flap)
 	# In front of the rider facing the camera, behind otherwise.
 	mount_mat.set_shader_parameter("nudge", 0.75 if shown == 0 else 0.2)
 	var bob := sin(Time.get_ticks_msec() * 0.004) * 0.08
-	mount.position.y = -0.55 + bob
-	sprite.position.y = RIDER_LIFT + bob
+	if flying:
+		mount.position.y = -0.55 + bob
+		sprite.position.y = RIDER_LIFT + bob
+	else:
+		# Surf: the mount floats with its middle at the surface.
+		mount.position.y = -0.95 + bob * 0.5
+		sprite.position.y = 0.45 + bob * 0.5
 
 ## Rock Climb: find the top of the cliff ahead (a flat, dry spot 1-24 m up
 ## within 6 m) and set the path: up the face, then onto the top.
@@ -306,3 +348,23 @@ func _try_waterfall(d: Vector2) -> bool:
 		face_dir = d
 		return true
 	return false
+
+func _ripples() -> void:
+	var on := (surfing or swimming) and gen != null
+	if on and ripple == null:
+		var q := QuadMesh.new()
+		q.size = Vector2(2.4, 2.4)
+		q.orientation = PlaneMesh.FACE_Y
+		ripple = MeshInstance3D.new()
+		ripple.mesh = q
+		var m := ShaderMaterial.new()
+		m.shader = load("res://shaders/ripple.gdshader")
+		ripple.material_override = m
+		ripple.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(ripple)
+	if ripple == null: return
+	ripple.visible = on
+	if on:
+		# At the surface (you sit 0.35 m in on Surf, 0.75 m swimming).
+		ripple.position.y = (0.35 if surfing else 0.75) + 0.02
+		(ripple.material_override as ShaderMaterial).set_shader_parameter("moving", 1.0 if velocity_hint > 0.1 else 0.0)

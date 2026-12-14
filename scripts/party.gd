@@ -93,6 +93,11 @@ func changed() -> void:
 	if not surf: main.player.can_surf = false
 	elif not main.player.can_surf and not had_surf: main.player.can_surf = true
 	had_surf = surf
+	main.player.surf_species = ""
+	for m in team:
+		if "SURF" in FieldMoves.moves_for(m.species):
+			main.player.surf_species = m.species
+			break
 	main.player.can_waterfall = team.any(func(m): return "WATERFALL" in FieldMoves.moves_for(m.species))
 	var climb := team.any(func(m): return "CLIMB" in FieldMoves.moves_for(m.species))
 	if not climb: main.player.can_climb = false
@@ -107,7 +112,7 @@ func _process(delta: float) -> void:
 	if follower == null or not is_instance_valid(follower): return
 	var p: Vector3 = main.player.global_position
 	# Riding a flyer: the lead waits in its ball.
-	follower.visible = main.player.mount_species == ""
+	follower.visible = main.player.mount_species == "" and not main.player.surfing and not main.player.swimming
 	if not follower.visible:
 		follower.position = p
 		trail.clear()
@@ -116,5 +121,7 @@ func _process(delta: float) -> void:
 	while trail.size() > 4: trail.pop_front()
 	var goal: Vector3 = trail[0]
 	if follower.position.distance_to(p) > 12.0: follower.position = p
-	follower.speed = 7.0 if follower.position.distance_to(p) > 2.0 else 4.0
-	follower.step_to(goal if follower.position.distance_to(p) > 1.3 else follower.position, delta, main.ground_y)
+	# Keep about 1.3 m back, easing in (a sudden 7 -> 4 m/s swap looked jerky).
+	var gap := Vector2(follower.position.x - p.x, follower.position.z - p.z).length()
+	follower.speed = clampf((gap - 1.1) * 5.0, 0.0, 10.0)
+	follower.step_to(goal if gap > 1.3 else follower.position, delta, main.ground_y)

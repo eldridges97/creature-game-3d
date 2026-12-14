@@ -4,6 +4,10 @@ render_mode cull_disabled, depth_draw_opaque, skip_vertex_transform;
 // left), 2-3 back, 4-5 front. Right is the side frames flipped.
 uniform sampler2D tex : source_color, filter_nearest;
 uniform int frame = 4;
+// Follower walk sheets (Gen 9 pack): 4 x 4, rows down/left/right/up, four
+// walk frames each. grid = (6, 1) for the old 6-frame strip.
+uniform vec2 grid = vec2(6.0, 1.0);
+uniform int row = 0;
 uniform float flip = 0.0;
 uniform float nudge = 0.45;   // toward the camera (a Fly mount moves in front of / behind its rider)
 void vertex() {
@@ -20,7 +24,7 @@ void vertex() {
 }
 void fragment() {
 	float u = mix(UV.x, 1.0 - UV.x, flip);
-	vec4 c = texture(tex, vec2((float(frame) + u) / 6.0, UV.y));
+	vec4 c = texture(tex, vec2((float(frame) + u) / grid.x, (float(row) + UV.y) / grid.y));
 	if (c.a < 0.5) discard;
 	ALBEDO = c.rgb;
 	ROUGHNESS = 1.0;
