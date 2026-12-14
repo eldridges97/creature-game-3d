@@ -231,7 +231,7 @@ func _ball(ball := "POKE BALL") -> void:
 		wild["pokeball"] = ball
 		await _pause("Gotcha! %s was caught!" % _name(wild))
 		await _pause(main.party.add(wild))
-		_end(true)
+		_end(true, true)
 		return
 	await _pause("Oh no! It broke free!")
 	await _enemy_turn()
@@ -264,7 +264,7 @@ func _safari_ball() -> void:
 		wild["pokeball"] = ball
 		await _pause("Gotcha! %s was caught!" % _name(wild))
 		await _pause(main.party.add(wild))
-		_end(true)
+		_end(true, true)
 		return
 	await _pause(["It broke free!", "Aww! It appeared to be caught!", "Aargh! Almost had it!", "Shoot! It was so close too!"][clampi(shakes, 0, 3)])
 	await _safari_turn()
@@ -290,8 +290,9 @@ func _run() -> void:
 		wild_actor = null
 	_end(false)
 
-func _end(won: bool) -> void:
+func _end(won: bool, got := false) -> void:
 	if ctx.has("boss") and won: main.landmarks.beaten[ctx.boss] = true
+	if ctx.has("legend"): main.legends.battle_done(String(ctx.legend), got)
 	main.music.battle("")
 	if wild_actor != null and is_instance_valid(wild_actor): wild_actor.queue_free()
 	wild_actor = null

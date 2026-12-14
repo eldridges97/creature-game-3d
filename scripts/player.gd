@@ -35,6 +35,9 @@ var mount_species := ""
 var surf_species := ""      # Surf: the first team member that knows it
 var mount_tex_for := ""
 var mount_four := false
+var cave: Cave               # the cave you're in (main sets it), for ice
+var slide := Vector2i.ZERO   # sliding on ice this way (one cell axis)
+const SLIDE_SPEED := 7.0
 var ripple: MeshInstance3D  # rings on the water round you when afloat
 const FLY_HEIGHT := 5.0
 const RIDER_LIFT := 1.25   # rider sits on the mount's back
@@ -120,6 +123,20 @@ func _physics_process(delta: float) -> void:
 			_surf_visuals(Vector2(to.x, to.z))
 		if climb_path.is_empty() and climb_speed == CLIMB_SPEED: sprite.position.y = 0.0
 		return
+	# Ice: once on it you slide until a rock or wall stops you, or you
+	# reach rock floor; standing on ice you can only push off.
+	if cave != null and not cave.ice.is_empty():
+		if slide != Vector2i.ZERO:
+			_slide_step(delta)
+			return
+		var here := cave.cell_of(global_position.x, global_position.z)
+		if cave.is_ice(here):
+			_snap_cell(here, Vector2i.ZERO)
+			if dir.length() > 0.5:
+				var d := _axis(dir)
+				if not cave.cell_blocked(here + d): slide = d
+			_animate(Vector2.ZERO, false, delta)
+			return
 	# Surf: float on deep water (never on lava or past the map's edge).
 	# Without Surf you can still swim a little: deep water near ground you
 	# could stand on (across a channel, a river or a lake's neck).
@@ -189,6 +206,12 @@ func _physics_process(delta: float) -> void:
 			_try_climb(dir.normalized())
 	else:
 		climb_push = 0.0
+	# Walked onto ice: start sliding the way you were going.
+	if cave != null and not cave.ice.is_empty() and dir.length() > 0.1:
+		var c := cave.cell_of(global_position.x, global_position.z)
+		if cave.is_ice(c):
+			slide = _axis(dir)
+			_snap_cell(c, slide)
 	# Safety net: never below the ground (rejoin the surface right here).
 	if gen != null:
 		var ground := gen.height_at(global_position.x, global_position.z)
@@ -196,6 +219,38 @@ func _physics_process(delta: float) -> void:
 			global_position.y = ground + 0.02
 			velocity.y = 0.0
 	_animate(dir, running, delta)
+
+static func _axis(d: Vector2) -> Vector2i:
+	if absf(d.x) > absf(d.y): return Vector2i(1 if d.x > 0 else -1, 0)
+	return Vector2i(0, 1 if d.y > 0 else -1)
+
+## Onto the cell's centre line across the slide (both ways when standing).
+func _snap_cell(c: Vector2i, along: Vector2i) -> void:
+	var centre := Vector2(c) + Vector2(cave.ORIGIN.x, cave.ORIGIN.z) + Vector2(0.5, 0.5)
+	if along.x == 0: global_position.x = centre.x
+	if along.y == 0: global_position.z = centre.y
+	global_position.y = 0.02
+	velocity = Vector3.ZERO
+
+func _slide_step(delta: float) -> void:
+	var c := cave.cell_of(global_position.x, global_position.z)
+	var centre := Vector2(c) + Vector2(cave.ORIGIN.x, cave.ORIGIN.z) + Vector2(0.5, 0.5)
+	var past := (Vector2(global_position.x, global_position.z) - centre).dot(Vector2(slide))
+	# At this cell's centre: stop on rock floor, or before a rock or wall.
+	if past >= 0.0 and (not cave.is_ice(c) or cave.cell_blocked(c + slide)):
+		slide = Vector2i.ZERO
+		_snap_cell(c, Vector2i.ZERO)
+		return
+	var stepv := SLIDE_SPEED * delta
+	if past < 0.0 and past + stepv > 0.0 and (not cave.is_ice(c) or cave.cell_blocked(c + slide)):
+		stepv = -past
+	global_position.x += slide.x * stepv
+	global_position.z += slide.y * stepv
+	global_position.y = 0.02
+	velocity = Vector3.ZERO
+	face_dir = Vector2(slide)
+	facing = 2 if slide.x < 0 else (3 if slide.x > 0 else (1 if slide.y < 0 else 0))
+	_animate(Vector2.ZERO, false, delta)
 
 func _animate(dir: Vector2, running: bool, delta: float) -> void:
 	var moving := dir.length() > 0.1
@@ -298,6 +353,8 @@ func _animate_mount(dir: Vector2, delta: float) -> void:
 ## within 6 m) and set the path: up the face, then onto the top.
 func _try_climb(d: Vector2) -> void:
 	var p := global_position
+	# The Frozen Spire's ice won't take a hold.
+	if gen.spire.x >= 0 and Vector2(p.x, p.z).distance_to(gen.spire) < gen.spire_r + 4.0: return
 	var base := gen.height_at(p.x, p.z)
 	var s := 0.5
 	while s <= 6.0:

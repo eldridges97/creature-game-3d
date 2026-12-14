@@ -11,14 +11,19 @@ extends RefCounted
 ## water), crystal (crystals glowing all through). A cave system has two or
 ## more lit exits along the bottom, each leading out of its own mouth.
 
-enum KIND { ROCK, DEEP, SEA, CRYSTAL }
+## ICE: the Frozen Spire's cave (Articuno). Three ice-floor rooms, each a
+## sliding puzzle (you slide until a rock or wall stops you), from the
+## shore mouth up to the summit mouth.
+enum KIND { ROCK, DEEP, SEA, CRYSTAL, ICE }
 const ROUTES := {KIND.ROCK: ["cave_deep1", "cave_rock1"], KIND.DEEP: ["cave_deep1", "cave_deep1"],
-	KIND.SEA: ["cave_sea1", "cave_sea1"], KIND.CRYSTAL: ["cave_deep1", "cave_rock1"]}
+	KIND.SEA: ["cave_sea1", "cave_sea1"], KIND.CRYSTAL: ["cave_deep1", "cave_rock1"], KIND.ICE: ["iceberg1", "snow1"]}
 var W := 44
 var H := 36
 var kind := KIND.ROCK
 var exits: Array[int] = []   # exit columns along the bottom
 var pools := PackedByteArray()
+var ice := PackedByteArray()     # 1: slippery floor
+var rocks := PackedByteArray()   # 1: a rock standing on the ice (blocks; drawn as a sprite)
 var depth := 0               # 0 the cave you walk into, 1 the floor below
 var down := Vector3.ZERO     # pit to the floor below (world), if down_kind > 0
 var down_kind := 0           # 0 none, 1 ladder, 2 hole
@@ -39,10 +44,21 @@ var open_cells: PackedByteArray
 var pedestal := Vector3.ZERO
 
 func blocked(x: float, z: float) -> bool:
-	var i := int(x - ORIGIN.x)
-	var j := int(z - ORIGIN.z)
+	var i := floori(x - ORIGIN.x)
+	var j := floori(z - ORIGIN.z)
 	if i < 0 or j < 0 or i >= W or j >= H: return true
 	return open_cells[j * W + i] == 0
+
+func cell_of(x: float, z: float) -> Vector2i:
+	return Vector2i(floori(x - ORIGIN.x), floori(z - ORIGIN.z))
+
+func is_ice(c: Vector2i) -> bool:
+	if ice.is_empty() or c.x < 0 or c.y < 0 or c.x >= W or c.y >= H: return false
+	return ice[c.y * W + c.x] == 1
+
+func cell_blocked(c: Vector2i) -> bool:
+	if c.x < 0 or c.y < 0 or c.x >= W or c.y >= H: return true
+	return open_cells[c.y * W + c.x] == 0
 
 ## Exit index the player stands in (below the exit line), or -1.
 func exit_at(p: Vector3) -> int:
@@ -67,6 +83,245 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 	kind = new_kind
 	depth = floor_depth
 	if depth > 0: exit_count = 1
+	var open := _ice_layout(rng) if kind == KIND.ICE else _rock_layout(rng, exit_count)
+	var ex := exits[0]
+	# Keep only what you can reach from the entrance.
+	var dist := PackedInt32Array()
+	dist.resize(W * H)
+	dist.fill(-1)
+	var queue: Array[int] = [(H - 2) * W + ex]
+	dist[queue[0]] = 0
+	var far := queue[0]
+	while not queue.is_empty():
+		var k: int = queue.pop_front()
+		for d in [1, -1, W, -W]:
+			var q: int = k + d
+			if q >= 0 and q < W * H and open[q] == 1 and dist[q] < 0:
+				dist[q] = dist[k] + 1
+				if dist[q] > dist[far]: far = q
+				queue.append(q)
+	var height := PackedFloat32Array()
+	height.resize(W * H)
+	for k in W * H:
+		if dist[k] < 0: open[k] = 0
+	# Sea caves: pools of sea water in the wide parts, never on the way
+	# from the first exit to the far end or to another exit.
+	pools.resize(W * H)
+	pools.fill(0)
+	if kind == KIND.SEA:
+		var keep := {}
+		var ends: Array[int] = [far]
+		for x in exits: ends.append((H - 2) * W + x)
+		for e in ends:
+			var k := e
+			while dist[k] > 0:
+				keep[k] = true
+				for d in [1, -1, W, -W]:
+					var q: int = k + d
+					if q >= 0 and q < W * H and open[q] == 1 and dist[q] == dist[k] - 1:
+						k = q
+						break
+			keep[k] = true
+		var pn := FastNoiseLite.new()
+		pn.seed = seed_value
+		pn.frequency = 0.12
+		for j in range(2, H - 8):
+			for i in range(2, W - 2):
+				var k := j * W + i
+				if open[k] == 0 or keep.has(k) or pn.get_noise_2d(i, j) < 0.1: continue
+				var wide := true
+				for dj in range(-1, 2):
+					for di in range(-1, 2):
+						if open[(j + dj) * W + i + di] == 0: wide = false
+				if wide: pools[k] = 1
+		for k in W * H:
+			if pools[k] == 1: open[k] = 0
+	for k in W * H:
+		if open[k] == 1 or pools[k] == 1: continue
+		# Walls with open floor just north of them face the camera: keep them low.
+		var low := false
+		var i := k % W
+		var j := k / W
+		for dj in range(1, 5):
+			if j - dj >= 0 and open[(j - dj) * W + i] == 1: low = true
+		height[k] = LOW if low else WALL
+	open_cells = open
+	# The way down: an open spot well inside, away from the far end (the
+	# pedestal), the bottom and any pool.
+	if depth == 0 and kind != KIND.ICE and rng.randf() < 0.55:
+		var cands: Array[int] = []
+		for j in range(3, H - 9):
+			for i in range(3, W - 3):
+				var k := j * W + i
+				if dist[k] < dist[far] * 0.4 or dist[k] > dist[far] * 0.85: continue
+				if Vector2(i, j).distance_to(Vector2(far % W, far / W)) < 8.0: continue
+				var ok := true
+				for dj in range(-3, 4):
+					for di in range(-3, 4):
+						var q := (j + dj) * W + i + di
+						if pools[q] == 1 or (absi(di) <= 1 and absi(dj) <= 1 and open[q] == 0): ok = false
+				if ok: cands.append(k)
+		if not cands.is_empty():
+			var k := cands[rng.randi() % cands.size()]
+			down = ORIGIN + Vector3(k % W + 0.5, 0, k / W + 0.5)
+			down_kind = 1 if rng.randf() < 0.5 else 2
+	if depth > 0: up = ORIGIN + Vector3(ex + 0.5, 0, H - 1.9)
+	root = Node3D.new()
+	root.position = ORIGIN
+	root.add_child(_mesh(open, height, strip, ex, rng))
+	if depth == 0: _exit_light()
+	root.add_child(_bodies(open, height))
+	_decor(open, dist, dist[far], rng, far)
+	entry = entry_for(0)
+	exit_z = ORIGIN.z + H - 1.6
+
+## The Frozen Spire's cave: a fixed frame of three ice rooms joined by
+## rock-floored passages, from the shore exit (left) up and round to the
+## summit exit (right). Rocks on the ice are rolled per island and kept only
+## if the room is solvable, takes enough slides, and you can never strand
+## yourself (from anywhere you can reach, a door is still reachable).
+const ICE_ROOMS := [
+	# [ice rect, way-in floor cells, way-out floor cells, fewest slides, most]
+	[Rect2i(3, 25, 12, 8), [Vector2i(6, 33), Vector2i(7, 33), Vector2i(8, 33)], [Vector2i(11, 24), Vector2i(12, 24)], 3, 5],
+	[Rect2i(3, 9, 16, 10), [Vector2i(11, 19), Vector2i(12, 19)], [Vector2i(19, 10), Vector2i(19, 11)], 5, 8],
+	[Rect2i(25, 3, 18, 14), [Vector2i(24, 10), Vector2i(24, 11)], [Vector2i(36, 17), Vector2i(37, 17), Vector2i(38, 17)], 7, 12],
+]
+func _ice_layout(rng: RandomNumberGenerator) -> PackedByteArray:
+	W = 46
+	H = 42
+	var open := PackedByteArray(); open.resize(W * H)
+	ice.resize(W * H); ice.fill(0)
+	rocks.resize(W * H); rocks.fill(0)
+	exits.clear()
+	exits.append(8)
+	exits.append(38)
+	var floor_rect := func(r: Rect2i) -> void:
+		for j in range(r.position.y, r.end.y):
+			for i in range(r.position.x, r.end.x): open[j * W + i] = 1
+	floor_rect.call(Rect2i(6, 33, 3, 9))     # shore passage up to room 1
+	floor_rect.call(Rect2i(11, 19, 2, 6))    # room 1 to room 2
+	floor_rect.call(Rect2i(19, 10, 6, 2))    # room 2 to room 3
+	floor_rect.call(Rect2i(36, 17, 3, 25))   # room 3 down to the summit exit
+	floor_rect.call(Rect2i(7, 38, 2, 4))
+	floor_rect.call(Rect2i(37, 38, 2, 4))
+	for room in ICE_ROOMS:
+		var r: Rect2i = room[0]
+		floor_rect.call(r)
+		for j in range(r.position.y, r.end.y):
+			for i in range(r.position.x, r.end.x): ice[j * W + i] = 1
+		var count_lo := int(r.get_area() / 14.0)
+		var best: PackedByteArray = PackedByteArray()
+		for attempt in 4000:
+			var trial := PackedByteArray(); trial.resize(W * H)
+			var n := rng.randi_range(count_lo, count_lo + 6)
+			for q in n:
+				var c := Vector2i(rng.randi_range(r.position.x, r.end.x - 1), rng.randi_range(r.position.y, r.end.y - 1))
+				trial[c.y * W + c.x] = 1
+			var res := _ice_solve(open, trial, r, room[1], room[2])
+			if res >= room[3] and res <= room[4]:
+				best = trial
+				break
+			if res >= 1 and best.is_empty(): best = trial   # fallback: solvable at least
+		if best.is_empty(): continue
+		for k in W * H:
+			if best[k] == 1: rocks[k] = 1; open[k] = 0
+	return open
+
+## Fewest slides through an ice room from a way-in cell to a way-out cell,
+## or -1 if impossible or you could get stuck somewhere.
+func _ice_solve(open: PackedByteArray, trial: PackedByteArray, r: Rect2i, ins: Array, outs: Array) -> int:
+	var dirs := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
+	var doors := {}
+	for c in ins: doors[c] = 0
+	for c in outs: doors[c] = 1
+	var free := func(c: Vector2i) -> bool:
+		if doors.has(c): return true
+		if not r.has_point(c): return false
+		return trial[c.y * W + c.x] == 0
+	# One move from a resting cell: walk along a door's floor, or slide.
+	var moves := func(c: Vector2i) -> Array:
+		var out: Array = []
+		for d: Vector2i in dirs:
+			var cur := c + d
+			if not free.call(cur): continue
+			if doors.has(cur) and doors.has(c):
+				out.append(cur)
+				continue
+			while not doors.has(cur):
+				var nx: Vector2i = cur + d
+				if not free.call(nx): break
+				cur = nx
+			out.append(cur)
+		return out
+	var reach := func(starts: Array) -> Dictionary:
+		var seen := {}
+		var queue: Array = []
+		for c in starts:
+			seen[c] = 0
+			queue.append(c)
+		while not queue.is_empty():
+			var c: Vector2i = queue.pop_front()
+			for m: Vector2i in moves.call(c):
+				if not seen.has(m):
+					seen[m] = int(seen[c]) + (0 if doors.has(m) and doors.has(c) else 1)
+					queue.append(m)
+		return seen
+	var from_in: Dictionary = reach.call(ins)
+	var best := -1
+	for c in outs:
+		if from_in.has(c) and (best < 0 or int(from_in[c]) < best): best = int(from_in[c])
+	if best < 0: return -1
+	var from_out: Dictionary = reach.call(outs)
+	if not from_out.has(ins[0]): return -1
+	# Nowhere to get stuck: every resting cell reached leads back to a door.
+	for start in [from_in, from_out]:
+		for c in start:
+			if doors.has(c): continue
+			var back: Dictionary = reach.call([c])
+			var ok := false
+			for dc in doors:
+				if back.has(dc): ok = true; break
+			if not ok: return -1
+	return best
+
+## Test: the moves (directions) that take you through ice room n, from its
+## first way-in cell to a way-out cell, with the cell each one ends on.
+func ice_route(n: int) -> Array:
+	var room: Array = ICE_ROOMS[n]
+	var r: Rect2i = room[0]
+	var doors := {}
+	for c in room[1]: doors[c] = 0
+	for c in room[2]: doors[c] = 1
+	var free := func(c: Vector2i) -> bool:
+		if doors.has(c): return true
+		return r.has_point(c) and rocks[c.y * W + c.x] == 0
+	var start: Vector2i = room[1][0]
+	var prev := {start: null}
+	var queue: Array = [start]
+	var goal = null
+	while not queue.is_empty() and goal == null:
+		var c: Vector2i = queue.pop_front()
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var cur := c + d
+			if not free.call(cur): continue
+			if not (doors.has(cur) and doors.has(c)):
+				while not doors.has(cur):
+					if not free.call(cur + d): break
+					cur += d
+			if prev.has(cur): continue
+			prev[cur] = [c, d]
+			if doors.get(cur, 0) == 1:
+				goal = cur
+				break
+			queue.append(cur)
+	var out: Array = []
+	var at = goal
+	while at != null and prev[at] != null:
+		out.push_front([prev[at][1], at])
+		at = prev[at][0]
+	return out
+
+func _rock_layout(rng: RandomNumberGenerator, exit_count: int) -> PackedByteArray:
 	W = (114 if kind == KIND.DEEP else 84) + 36 * (exit_count - 1)
 	H = 88 if kind == KIND.DEEP else 66
 	var open := PackedByteArray()
@@ -145,95 +400,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 		var b := a + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(9, 18)
 		b = b.clamp(Vector2(3, 3), Vector2(W - 4, H - 10))
 		_tunnel(open, a, b, rng)
-	# Keep only what you can reach from the entrance.
-	var dist := PackedInt32Array()
-	dist.resize(W * H)
-	dist.fill(-1)
-	var queue: Array[int] = [(H - 2) * W + ex]
-	dist[queue[0]] = 0
-	var far := queue[0]
-	while not queue.is_empty():
-		var k: int = queue.pop_front()
-		for d in [1, -1, W, -W]:
-			var q: int = k + d
-			if q >= 0 and q < W * H and open[q] == 1 and dist[q] < 0:
-				dist[q] = dist[k] + 1
-				if dist[q] > dist[far]: far = q
-				queue.append(q)
-	var height := PackedFloat32Array()
-	height.resize(W * H)
-	for k in W * H:
-		if dist[k] < 0: open[k] = 0
-	# Sea caves: pools of sea water in the wide parts, never on the way
-	# from the first exit to the far end or to another exit.
-	pools.resize(W * H)
-	pools.fill(0)
-	if kind == KIND.SEA:
-		var keep := {}
-		var ends: Array[int] = [far]
-		for x in exits: ends.append((H - 2) * W + x)
-		for e in ends:
-			var k := e
-			while dist[k] > 0:
-				keep[k] = true
-				for d in [1, -1, W, -W]:
-					var q: int = k + d
-					if q >= 0 and q < W * H and open[q] == 1 and dist[q] == dist[k] - 1:
-						k = q
-						break
-			keep[k] = true
-		var pn := FastNoiseLite.new()
-		pn.seed = seed_value
-		pn.frequency = 0.12
-		for j in range(2, H - 8):
-			for i in range(2, W - 2):
-				var k := j * W + i
-				if open[k] == 0 or keep.has(k) or pn.get_noise_2d(i, j) < 0.1: continue
-				var wide := true
-				for dj in range(-1, 2):
-					for di in range(-1, 2):
-						if open[(j + dj) * W + i + di] == 0: wide = false
-				if wide: pools[k] = 1
-		for k in W * H:
-			if pools[k] == 1: open[k] = 0
-	for k in W * H:
-		if open[k] == 1 or pools[k] == 1: continue
-		# Walls with open floor just north of them face the camera: keep them low.
-		var low := false
-		var i := k % W
-		var j := k / W
-		for dj in range(1, 5):
-			if j - dj >= 0 and open[(j - dj) * W + i] == 1: low = true
-		height[k] = LOW if low else WALL
-	open_cells = open
-	# The way down: an open spot well inside, away from the far end (the
-	# pedestal), the bottom and any pool.
-	if depth == 0 and rng.randf() < 0.55:
-		var cands: Array[int] = []
-		for j in range(3, H - 9):
-			for i in range(3, W - 3):
-				var k := j * W + i
-				if dist[k] < dist[far] * 0.4 or dist[k] > dist[far] * 0.85: continue
-				if Vector2(i, j).distance_to(Vector2(far % W, far / W)) < 8.0: continue
-				var ok := true
-				for dj in range(-3, 4):
-					for di in range(-3, 4):
-						var q := (j + dj) * W + i + di
-						if pools[q] == 1 or (absi(di) <= 1 and absi(dj) <= 1 and open[q] == 0): ok = false
-				if ok: cands.append(k)
-		if not cands.is_empty():
-			var k := cands[rng.randi() % cands.size()]
-			down = ORIGIN + Vector3(k % W + 0.5, 0, k / W + 0.5)
-			down_kind = 1 if rng.randf() < 0.5 else 2
-	if depth > 0: up = ORIGIN + Vector3(ex + 0.5, 0, H - 1.9)
-	root = Node3D.new()
-	root.position = ORIGIN
-	root.add_child(_mesh(open, height, strip, ex, rng))
-	if depth == 0: _exit_light()
-	root.add_child(_bodies(open, height))
-	_decor(open, dist, dist[far], rng, far)
-	entry = entry_for(0)
-	exit_z = ORIGIN.z + H - 1.6
+	return open
 
 ## Smooth ground over the cells: walls and pools blurred into rounded
 ## shapes (the island's terrain is built the same way), floors flat at 0 so
@@ -264,7 +431,7 @@ func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: in
 				if depth == 0 and cj >= H and (ci in exits or ci + 1 in exits): wall = 0.0
 				if ci >= 0 and cj >= 0 and ci < W and cj < H:
 					var k := cj * W + ci
-					wall = 1.0 if open[k] == 0 and pools[k] == 0 else 0.0
+					wall = 1.0 if open[k] == 0 and pools[k] == 0 and (rocks.is_empty() or rocks[k] == 0) else 0.0
 					if depth == 0 and cj == H - 1 and (ci in exits or ci + 1 in exits): wall = 0.0
 					hh = height[k]
 					pool = float(pools[k])
@@ -335,9 +502,10 @@ func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: in
 			var solid := true
 			if i >= 0 and j >= 0 and i < W and j < H:
 				var k := j * W + i
-				solid = open[k] == 0 and pools[k] == 0
+				solid = open[k] == 0 and pools[k] == 0 and (rocks.is_empty() or rocks[k] == 0)
 			if depth == 0 and j >= H - 1 and (i in exits or i + 1 in exits): solid = false
 			kinds[o] = 22 if solid else (21 if rng.randf() < 0.25 else 20)
+			if not solid and i >= 0 and j >= 0 and i < W and j < H and not ice.is_empty() and ice[j * W + i] == 1: kinds[o] = IslandGen.G.ICE
 			kinds[o + 1] = strip
 			kinds[o + 2] = 128
 			kinds[o + 3] = 255
@@ -347,12 +515,13 @@ func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: in
 	mat.set_shader_parameter("size", float(sz))
 	mat.set_shader_parameter("origin", Vector2(ORIGIN.x - MARGIN, ORIGIN.z - MARGIN))
 	mat.set_shader_parameter("use_ao", 1.0)
-	mat.set_shader_parameter("jitter", 0.9)
+	# Ice edges exact (where the slide starts must be where the ice shows).
+	mat.set_shader_parameter("jitter", 0.0 if kind == KIND.ICE else 0.9)
 	mat.set_shader_parameter("sea_sand", 0.0)
 	mat.set_shader_parameter("depth_dark", 0.92)
 	mat.set_shader_parameter("level_h", WALL)
 	mat.set_shader_parameter("shore_y", 0.0)
-	var tint: Color = {KIND.ROCK: Color(1, 1, 1), KIND.DEEP: Color(0.72, 0.7, 0.74), KIND.SEA: Color(0.82, 0.92, 1.0), KIND.CRYSTAL: Color(0.92, 0.84, 1.0)}[kind]
+	var tint: Color = {KIND.ROCK: Color(1, 1, 1), KIND.DEEP: Color(0.72, 0.7, 0.74), KIND.SEA: Color(0.82, 0.92, 1.0), KIND.CRYSTAL: Color(0.92, 0.84, 1.0), KIND.ICE: Color(0.86, 0.95, 1.08)}[kind]
 	if depth > 0: tint *= 0.78
 	mat.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 	var mi := MeshInstance3D.new()
@@ -497,8 +666,23 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 	var spots := {}
 	var solid: Array[Vector3] = []
 	var lights := 0
+	if kind == KIND.ICE:
+		# Rocks on the ice, exactly on their cells; pale light here and there.
+		var rk: Array = []
+		for k in W * H:
+			if rocks[k] == 1: rk.append(Vector3(k % W + 0.5, 0, k / W + 0.5))
+		if not rk.is_empty(): spots["rock_ice2"] = rk
+		for room in ICE_ROOMS:
+			var l := OmniLight3D.new()
+			l.light_color = Color(0.6, 0.85, 1.0)
+			l.omni_range = 9.0
+			l.light_energy = 1.4
+			var rc: Vector2 = Vector2((room[0] as Rect2i).get_center())
+			l.position = Vector3(rc.x, 2.5, rc.y)
+			root.add_child(l)
 	for k in W * H:
 		if open[k] == 0 or dist[k] < 6: continue
+		if not ice.is_empty() and ice[k] == 1: continue
 		var p := Vector3(k % W + 0.5 + rng.randf_range(-0.2, 0.2), 0, k / W + 0.5 + rng.randf_range(-0.2, 0.2))
 		if down_kind > 0 and p.distance_to(down - ORIGIN) < 2.4: continue
 		if depth > 0 and p.distance_to(up - ORIGIN) < 2.4: continue
@@ -525,16 +709,16 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		if name == "": continue
 		if not spots.has(name): spots[name] = []
 		spots[name].append(p)
-		if name != "cave_rocks1": solid.append(p)
+		if name != "cave_rocks1" and kind != KIND.ICE: solid.append(p)
 	# The Regi pedestal at the far end (top floor only).
-	if depth == 0:
+	if depth == 0 and kind != KIND.ICE:
 		pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
 		spots["cave1_regipedistal1"] = [pedestal - ORIGIN]
 	# Ladders: down into the pit, and up from the lower floor.
 	if down_kind == 1: spots["cave_ladder1"] = [down - ORIGIN + Vector3(0, -1.3, 0)]
 	if depth > 0: spots["cave_ladder1"] = [up - ORIGIN]
 	for name in spots:
-		Flora._batch(root, "cave:" + name, spots[name], rng)
+		Flora._batch(root, name if name.begins_with("rock_") else "cave:" + name, spots[name], rng)
 	var body := StaticBody3D.new()
 	for p in solid:
 		var cs := CollisionShape3D.new()

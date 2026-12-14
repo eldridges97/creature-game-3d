@@ -36,7 +36,7 @@ func save() -> void:
 		"bag": main.survival.bag, "seen": main.menu.seen, "caught": main.menu.caught,
 		"time": main.clock.time, "weather": main.clock.weather, "weather_left": main.clock.weather_left,
 		"islands": islands, "waypoints": main.waypoints, "can_surf": main.player.can_surf,
-		"bosses": main.landmarks.beaten}
+		"bosses": main.landmarks.beaten, "legends": main.legends.caught, "legend_missed": main.legends.missed}
 	var f := FileAccess.open(PATH, FileAccess.WRITE)
 	if f == null: return
 	f.store_var(d)
@@ -65,6 +65,8 @@ func restore(d: Dictionary) -> void:
 	main.waypoints = d.get("waypoints", [])
 	main.keep_waypoints = true
 	main.landmarks.beaten = d.get("bosses", {})
+	main.legends.caught = d.get("legends", {})
+	main.legends.missed = d.get("legend_missed", {})
 	islands = d.islands
 	main.survival._show()
 

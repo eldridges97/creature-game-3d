@@ -44,6 +44,7 @@ var world_x := 0             # which island of the world grid
 var world_y := 0
 var save: SaveGame
 var landmarks: Landmarks
+var legends: Legends
 var music: Music
 ## Background build of the island ahead: {wx, wy, gen, chunks, water, lava, ready}.
 var job := {}
@@ -208,6 +209,9 @@ func _ready() -> void:
 	landmarks = Landmarks.new()
 	landmarks.main = self
 	add_child(landmarks)
+	legends = Legends.new()
+	legends.main = self
+	add_child(legends)
 	music = Music.new()
 	music.main = self
 	add_child(music)
@@ -662,6 +666,7 @@ func _build_world() -> void:
 	keep_waypoints = false
 	survival.reset_world(world_root)
 	landmarks.build(gen, world_root)
+	legends.build(gen, world_root)
 	survival.again.visible = false
 	wild.reset(world_root)
 	party.changed()
@@ -788,6 +793,8 @@ func _enter_cave(n: int) -> void:
 	cave_members = gen.cave_members(n)
 	cave_n = n
 	cave = _make_cave(0)
+	player.cave = cave
+	player.slide = Vector2i.ZERO
 	add_child(cave.root)
 	cave_door = gen.cave_spots(n)[2]
 	world_root.visible = false
@@ -959,13 +966,15 @@ func _make_cave(floor_depth: int) -> Cave:
 	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
 	var sd := seed_value * 7 + gen.cave_sys[cave_n]
 	# Grey mountain stone inside, basalt on volcanic rock.
-	return Cave.new(sd if floor_depth == 0 else sd * 31 + 1, 6 if strip == 6 else 7, gen.cave_kinds[cave_n], cave_members.size(), floor_depth)
+	var rock := 3 if gen.cave_kinds[cave_n] == Cave.KIND.ICE else (6 if strip == 6 else 7)
+	return Cave.new(sd if floor_depth == 0 else sd * 31 + 1, rock, gen.cave_kinds[cave_n], cave_members.size(), floor_depth)
 
 ## Down the pit or ladder (1), or back up the ladder (0).
 func _cave_floor(to_depth: int) -> void:
 	cave.root.queue_free()
 	survival.stations = survival.stations.filter(func(s): return s[0] != "PEDESTAL")
 	cave = _make_cave(to_depth)
+	player.cave = cave
 	add_child(cave.root)
 	var at := cave.entry_for(0)
 	if to_depth == 0:
@@ -987,6 +996,8 @@ func _leave_cave(back: bool, out_of := -1) -> void:
 	if out_of >= 0: cave_door = gen.cave_spots(out_of)[2]
 	cave.root.queue_free()
 	cave = null
+	player.cave = null
+	player.slide = Vector2i.ZERO
 	survival.stations = survival.stations.filter(func(s): return s[0] != "PEDESTAL")
 	if world_root != null: wild.reset(world_root)
 	clock.in_cave = false
@@ -1077,6 +1088,94 @@ func _pad_for(w: Vector2) -> Vector2:
 	var sy := sin(MonActor.cam_yaw)
 	var cy := cos(MonActor.cam_yaw)
 	return Vector2(w.x * cy - w.y * sy, w.x * sy + w.y * cy)
+
+## Test: the Frozen Spire. Each ice room played with the pad (slides must
+## stop where the solver says), out the summit exit, flying in blacks you
+## out, Articuno on the nest in winter, and the blizzard ends once caught.
+func _test_spire() -> void:
+	if gen.spire.x < 0:
+		print("TEST spire none")
+		return
+	var sn := gen.cave_kinds.find(Cave.KIND.ICE)
+	print("TEST spire at ", gen.spire, " mouths ", sn, " ", gen.cave_members(sn))
+	_enter_cave(sn)
+	MonActor.cam_yaw = 0.0
+	cam_yaw = 0.0
+	cam_yaw_to = 0.0
+	# Wild battles would stop the slides: end them as they start.
+	var calm := func() -> void:
+		if battle.active and not battle.ctx.has("legend"): battle._end(false)
+	get_tree().physics_frame.connect(calm)
+	for n in Cave.ICE_ROOMS.size():
+		var route := cave.ice_route(n)
+		var dc: Vector2i = Cave.ICE_ROOMS[n][1][0]
+		player.global_position = Cave.ORIGIN + Vector3(dc.x + 0.5, 0.05, dc.y + 0.5)
+		player.slide = Vector2i.ZERO
+		for f in 5: await get_tree().physics_frame
+		var ok := not route.is_empty()
+		for step in route:
+			var d: Vector2i = step[0]
+			pad.value = Vector2(d)
+			for f in 40:
+				await get_tree().physics_frame
+				if player.slide != Vector2i.ZERO: break
+			pad.value = Vector2.ZERO
+			for f in 600:
+				await get_tree().physics_frame
+				if player.slide == Vector2i.ZERO: break
+			# Walking along a door's floor: settle on the cell.
+			var at := cave.cell_of(player.global_position.x, player.global_position.z)
+			if at != step[1]:
+				var want: Vector2i = step[1]
+				if not cave.is_ice(at) and not cave.is_ice(want):
+					player.global_position = Cave.ORIGIN + Vector3(want.x + 0.5, 0.05, want.y + 0.5)
+					continue
+				print("TEST spire room ", n, " slide ", d, " ended ", at, " want ", want)
+				ok = false
+				break
+		print("TEST spire room ", n, " moves ", route.size(), " solved ", ok)
+	# Out the summit exit.
+	var e := gen.cave_members(sn).size() - 1
+	player.global_position = cave.entry_for(e) + Vector3(0, 0, 1.0)
+	pad.value = Vector2(0, 1)
+	for f in 240:
+		await get_tree().physics_frame
+		if cave == null: break
+	pad.value = Vector2.ZERO
+	var p := player.global_position
+	print("TEST spire out ", cave == null, " at height ", snappedf(p.y, 0.1), " summit ", Vector2(p.x, p.z).distance_to(gen.spire) < gen.spire_r)
+	# Nest: winter only.
+	for f in 30: await get_tree().process_frame
+	get_tree().physics_frame.disconnect(calm)
+	wild.mons.map(func(m): m.queue_free())
+	wild.mons.clear()
+	if battle.active: battle._end(false)
+	print("TEST spire nest season ", clock.season(), " articuno ", legends.articuno_here(), " weather ", clock.weather)
+	if legends.articuno_here():
+		player.global_position = legends.nest.position + Vector3(0.8, 0.2, 0)
+		for f in 30: await get_tree().process_frame
+		print("TEST spire battle ", battle.active, " ", battle.ctx)
+		if battle.active:
+			battle._end(false)
+			print("TEST spire fled: back today ", legends.articuno_here())
+			legends.missed.clear()
+			player.global_position = legends.nest.position + Vector3(0.8, 0.2, 0)
+			legends.cool = 0.0
+			for f in 30: await get_tree().process_frame
+			battle._end(true, true)
+			for f in 30: await get_tree().process_frame
+			print("TEST spire caught ", legends.caught, " weather ", clock.weather, " forced '", clock.forced, "'")
+			legends.caught.clear()
+	# Fly in: knocked out, back at the spawn.
+	var far := gen.spire + Vector2(120, 0)
+	player.global_position = Vector3(far.x, 6, far.y)
+	player.take_off("pidgeot")
+	for f in 600:
+		player.global_position.x -= 0.4
+		await get_tree().physics_frame
+		if not player.flying: break
+	p = player.global_position
+	print("TEST spire fly: flying ", player.flying, " at spawn ", Vector2(p.x, p.z).distance_to(gen.spawn) < 3.0)
 
 ## Test: ride up the tallest waterfall (with and without Waterfall), then
 ## swim out to sea without Surf.
@@ -1203,6 +1302,20 @@ func _shot_run() -> void:
 			pad.value = Vector2.ZERO
 		if pose == "climb":
 			await _test_climb(player.global_position, 40)
+		# Frozen Spire: "cave" inside at room n (PW3D_ROOM), "nest" on the summit.
+		var sv := OS.get_environment("PW3D_SPIRE")
+		if sv != "" and gen.spire.x >= 0:
+			var sn := gen.cave_kinds.find(Cave.KIND.ICE)
+			if sv == "cave":
+				_enter_cave(sn)
+				var room: Array = Cave.ICE_ROOMS[int(OS.get_environment("PW3D_ROOM")) if OS.get_environment("PW3D_ROOM") != "" else 0]
+				var dc: Vector2i = room[1][0]
+				player.global_position = Cave.ORIGIN + Vector3(dc.x + 0.5, 0.05, dc.y + 0.5)
+			elif sv == "nest":
+				var nn := gen.spire_nest + (gen.spire - gen.spire_nest).normalized() * 3.0
+				player.global_position = Vector3(nn.x, gen.height_at(nn.x, nn.y) + 0.2, nn.y)
+			cam_focus = player.global_position
+			camera.global_position = cam_focus + cam_off()
 		if OS.get_environment("PW3D_FLYER") != "":
 			player.take_off(OS.get_environment("PW3D_FLYER"))
 			player.face_dir = Vector2(float(OS.get_environment("PW3D_FX")) if OS.get_environment("PW3D_FX") != "" else 0.0, 1.0)
@@ -1220,6 +1333,10 @@ func _shot_run() -> void:
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_SPIRETEST") != "":
+		await _test_spire()
+		get_tree().quit()
+		return
 	if OS.get_environment("PW3D_WATERTEST") != "":
 		await _test_water()
 		get_tree().quit()

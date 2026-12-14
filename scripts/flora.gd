@@ -124,7 +124,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			if g == G.SAND and gen.moist[k] > 0.7 and gen.temp[k] > 0.55:
 				rules = [["mangrove_tree1", 0.02, true]]
 			if gen.zone[k] == IslandGen.ZONE.MANGROVE: rules = [["mangrove_tree1", 0.05, true], ["swamp_cattail1", 0.02, false]]
-			if gen.zone[k] == IslandGen.ZONE.VOLCANO_ISLET or gen.zone[k] == IslandGen.ZONE.ROCK_ISLET or gen.zone[k] == IslandGen.ZONE.ICEBERG:
+			if gen.zone[k] in [IslandGen.ZONE.VOLCANO_ISLET, IslandGen.ZONE.ROCK_ISLET, IslandGen.ZONE.ICEBERG, IslandGen.ZONE.SPIRE]:
 				rules = RULES.get(g, []).filter(func(rr): return not String(rr[0]).contains("tree"))
 			match gen.pocket[k]:
 				IslandGen.POCKET.FAIRY: rules = FAIRY_FOREST
@@ -163,7 +163,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	for n in gen.caves.size():
 		var cr := RandomNumberGenerator.new()
 		cr.seed = seed_value * 13 + n * 7919
-		if cr.randf() < 0.33: continue
+		if cr.randf() < 0.33 or gen.cave_kinds[n] == Cave.KIND.ICE: continue
 		var c := Vector2(gen.caves[n]) + Vector2(0.5, 0.5)
 		var d := Vector2(gen.cave_dirs[n])
 		var side := Vector2(-d.y, d.x)

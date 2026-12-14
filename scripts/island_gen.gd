@@ -63,8 +63,18 @@ enum POCKET { NONE, MUSHROOM, BAMBOO, MAPLE, ORCHARD, MEADOW, FAIRY }
 ## Old game's other biomes, per cell (0 none): islets offshore, trenches,
 ## kelp forests, mangrove coasts.
 var zone := PackedByteArray()
-enum ZONE { NONE, SANDBAR, ROCK_ISLET, VOLCANO_ISLET, ICEBERG, TRENCH, KELP, MANGROVE }
-const ZONE_ROUTES := ["", "sandbar1", "islet_peak1", "islet_volcano1", "iceberg1", "trench1", "kelp1", "mangrove1"]
+enum ZONE { NONE, SANDBAR, ROCK_ISLET, VOLCANO_ISLET, ICEBERG, TRENCH, KELP, MANGROVE, SPIRE }
+const ZONE_ROUTES := ["", "sandbar1", "islet_peak1", "islet_volcano1", "iceberg1", "trench1", "kelp1", "mangrove1", "iceberg1"]
+## Articuno's Frozen Spire (cold islands): a sheer ice pillar out at sea on a
+## low ice shelf, floes round it. Too tall to Rock Climb; a cave from the
+## shore climbs inside to a mouth on the summit, where the nest is.
+var spire := Vector2(-1, -1)
+var spire_nest := Vector2(-1, -1)
+var spire_r := 11.0
+const SPIRE_TOP := 30.0
+const SPIRE_SHELF := 24.0
+var _spire_noise: FastNoiseLite
+var _floes: Array = []
 const MANGROVE_TYPES := ["jungle", "lakeland", "archipelago", "classic", "isles"]
 const POCKETS := {POCKET.FAIRY: 1, POCKET.MEADOW: 3, POCKET.MUSHROOM: 2, POCKET.BAMBOO: 2, POCKET.ORCHARD: 2, POCKET.MAPLE: 2}
 const POCKETS_BY_TYPE := {"jungle": {POCKET.BAMBOO: 3, POCKET.MUSHROOM: 3, POCKET.FAIRY: 2},
@@ -135,9 +145,11 @@ func generate(new_seed: int, new_type := "") -> void:
 			"barrier": _barrier_islands()
 	_islets()
 	_trenches()
+	_spire_plan()
 	_mesas()
 	_valleys()
 	_terrace()
+	_spire_shape(false)
 	progress = 0.35
 	_lakes()
 	progress = 0.38
@@ -169,6 +181,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	_body_colours()
 	_dry_shallows()
 	_fine()
+	_spire_shape(true)
 	if OS.get_environment("PW3D_NOSLOPES") == "": _slopes()
 	progress = 0.80
 	_pick_spawn()
@@ -596,7 +609,7 @@ func _lakes() -> void:
 		var c := Vector2i(rng.randi_range(24, SIZE - 25), rng.randi_range(24, SIZE - 25))
 		var k := c.y * SIZE + c.x
 		var lv := levels[k]
-		if lv < 0.6 or lv > LEVELS * 0.8 or water_kind[k] != 0:
+		if lv < 0.6 or lv > LEVELS * 0.8 or water_kind[k] != 0 or zone[k] == ZONE.SPIRE:
 			continue
 		var far := true
 		for s in seeds:
@@ -828,7 +841,7 @@ func _hydro() -> void:
 		tries += 1
 		var c := Vector2i(rng.randi_range(20, SIZE - 21), rng.randi_range(20, SIZE - 21))
 		var k := c.y * SIZE + c.x
-		if levels[k] < LEVELS * (0.45 if tries < 200 else 0.2) or water_kind[k] != 0: continue
+		if levels[k] < LEVELS * (0.45 if tries < 200 else 0.2) or water_kind[k] != 0 or zone[k] == ZONE.SPIRE: continue
 		var far := true
 		for h in heads:
 			if Vector2(h % SIZE, h / SIZE).distance_to(Vector2(c)) < 50.0 * FEAT: far = false
@@ -1229,6 +1242,7 @@ func _ground() -> void:
 					ZONE.ROCK_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.FLOOR
 					ZONE.VOLCANO_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.VOLCANO if n > -0.1 else G.ASH
 					ZONE.ICEBERG: if water_kind[k] == 0: g = G.ICE if n > -0.3 else G.SNOW
+					ZONE.SPIRE: if water_kind[k] == 0: g = G.SNOW if h > 4.0 else (G.ICE if n > -0.25 else G.SNOW)
 				gi[k - r0 * SIZE] = g
 				# Cliff rock from the smooth climate only (no patch noise), so one
 				# face keeps one rock instead of alternating stripes of two.
@@ -1254,6 +1268,9 @@ func _ground() -> void:
 		return [gi, si])
 	ground_id = gs[0]
 	strip_id = gs[1]
+	if spire.x >= 0:
+		for k in SIZE * SIZE:
+			if zone[k] == ZONE.SPIRE: strip_id[k] = 3
 
 ## Glaciers (old game's): on cold islands, two or three tongues of blue
 ## ice flowing from the snowy heights down to the sea.
@@ -1696,7 +1713,7 @@ func _caves() -> void:
 	for j in range(6, SIZE - 6, 2):
 		for i in range(6, SIZE - 6, 2):
 			var k := j * SIZE + i
-			if water_kind[k] != 0: continue
+			if water_kind[k] != 0 or zone[k] == ZONE.SPIRE: continue
 			var g := ground_id[k]
 			if g in [G.SAND, G.SWAMP_MUD, G.SWAMP_GRASS, G.MUDFLAT, G.SALT]: continue
 			var h := heights[k]
@@ -1739,7 +1756,7 @@ func _caves() -> void:
 	for j in range(12, SIZE - 12, 4):
 		for i in range(12, SIZE - 12, 4):
 			var k := j * SIZE + i
-			if water_kind[k] != 0 or heights[k] < RAMP + 0.6: continue
+			if water_kind[k] != 0 or heights[k] < RAMP + 0.6 or zone[k] == ZONE.SPIRE: continue
 			if ground_id[k] in [G.SAND, G.SWAMP_MUD, G.SWAMP_GRASS, G.MUDFLAT, G.SALT, G.ICE, G.PATH]: continue
 			var ok := true
 			for dj in range(-6, 7, 2):
@@ -1781,7 +1798,7 @@ func _caves() -> void:
 		cave_sys[pair.y] = cave_sys[pair.x]
 		if cave_kinds[pair.y] == Cave.KIND.SEA: cave_kinds[pair.x] = Cave.KIND.SEA
 		cave_kinds[pair.y] = cave_kinds[pair.x]
-
+	if spire.x >= 0: _spire_mouths()
 	_mouths()
 
 ## Cut a passage into the cliff behind each mouth, floor level with the
@@ -1825,7 +1842,8 @@ func _mouths() -> void:
 				var t := -v.dot(d)
 				if t < t_a or t > t_b or absf(v.dot(side)) > 1.3: continue
 				var gk := cj * SIZE + ci
-				if wear.has(ground_id[gk]): ground_id[gk] = wear[ground_id[gk]]
+				if cave_kinds[n] == Cave.KIND.ICE: ground_id[gk] = G.ICE
+				elif wear.has(ground_id[gk]): ground_id[gk] = wear[ground_id[gk]]
 		var orig := {}   # fine index -> height before the cut (main rebuilds the roof from it)
 		var f0 := Vector2i(((c - Vector2(6, 6)) * FINE).floor())
 		for fj in range(f0.y, f0.y + 12 * FINE + 1):
@@ -1907,6 +1925,118 @@ func _sites() -> void:
 				if ok: found.append(Vector2i(i, j))
 		if not found.is_empty(): sites[p[0]] = found[rng.randi() % found.size()]
 
+# --- Articuno's Frozen Spire ----------------------------------------------
+
+func _spire_plan() -> void:
+	spire = Vector2(-1, -1)
+	spire_nest = Vector2(-1, -1)
+	_floes.clear()
+	if _sum(TEMP_BIAS) > -0.15 and OS.get_environment("PW3D_SPIRE") == "": return
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_value + 9091
+	_spire_noise = _noise(93, 1.0 / 7.0, 2)
+	var lv := func(q: Vector2) -> float:
+		if q.x < 0 or q.y < 0 or q.x >= SIZE or q.y >= SIZE: return -10.0
+		return levels[int(q.y) * SIZE + int(q.x)]
+	for n in 4000:
+		var c := Vector2(r.randi_range(90, SIZE - 91), r.randi_range(90, SIZE - 91))
+		if lv.call(c) > -1.0: continue
+		var ok := true
+		for a in 16:
+			for rad: float in [15.0, 30.0, 45.0, 58.0]:
+				var q := c + Vector2.from_angle(TAU * a / 16.0) * rad
+				if lv.call(q) > -0.3 or zone[int(q.y) * SIZE + int(q.x)] != 0: ok = false
+		if not ok: continue
+		# Land in sight (surfable), not right beside it.
+		var near := false
+		for a in 24:
+			for rad: float in [90.0, 130.0, 170.0, 210.0]:
+				if lv.call(c + Vector2.from_angle(TAU * a / 24.0) * rad) > 0.3: near = true
+		if near:
+			spire = c
+			break
+	if spire.x < 0: return
+	for f in 7:
+		var a := TAU * f / 7.0 + r.randf_range(-0.3, 0.3)
+		_floes.append([spire + Vector2.from_angle(a) * r.randf_range(32.0, 48.0), r.randf_range(2.5, 4.5)])
+	for j in range(int(spire.y) - 60, int(spire.y) + 61):
+		for i in range(int(spire.x) - 60, int(spire.x) + 61):
+			var k := j * SIZE + i
+			var h := _spire_h(Vector2(i, j))
+			if h < -2.9 and Vector2(i, j).distance_to(spire) > SPIRE_SHELF * 1.2: continue
+			zone[k] = ZONE.SPIRE
+			levels[k] = h / LEVEL_H if h > 0.0 else h / 3.0
+
+## Ground height of the spire, its shelf and floes (metres).
+func _spire_h(p: Vector2) -> float:
+	var nz := _spire_noise.get_noise_2d(p.x, p.y)
+	var d := p.distance_to(spire)
+	var rc := spire_r * (1.0 + 0.16 * nz)
+	var rs := SPIRE_SHELF * (1.0 + 0.15 * nz)
+	var h := lerpf(0.55 + 0.12 * nz, -3.0, smoothstep(rs * 0.85, rs * 1.05, d))
+	for f in _floes:
+		var fd: float = p.distance_to(f[0]) / (float(f[1]) * (1.0 + 0.25 * nz))
+		if fd < 1.2: h = maxf(h, lerpf(0.4, -3.0, smoothstep(0.85, 1.15, fd)))
+	if d < rc + 0.8:
+		var top := SPIRE_TOP + 0.12 * nz
+		h = lerpf(top, h, smoothstep(rc - 0.15, rc + 0.8, d))
+	return h
+
+## Coarse heights after the terraces, or the fine ones (the shape is its
+## own, not terraced).
+func _spire_shape(fine: bool) -> void:
+	if spire.x < 0: return
+	if not fine:
+		for j in range(int(spire.y) - 60, int(spire.y) + 61):
+			for i in range(int(spire.x) - 60, int(spire.x) + 61):
+				var k := j * SIZE + i
+				if zone[k] != ZONE.SPIRE: continue
+				heights[k] = _spire_h(Vector2(i, j))
+				roll[k] = 0.0
+		return
+	for fj in range((int(spire.y) - 60) * FINE, (int(spire.y) + 61) * FINE):
+		for fi in range((int(spire.x) - 60) * FINE, (int(spire.x) + 61) * FINE):
+			var p := Vector2(fi, fj) / float(FINE)
+			if zone[int(p.y) * SIZE + int(p.x)] != ZONE.SPIRE: continue
+			fine_heights[fj * FS + fi] = _spire_h(p)
+
+## The spire's two mouths, one cave: at the foot facing the nearest land,
+## and a ramp down from the summit. The nest sits to one side up top.
+func _spire_mouths() -> void:
+	var to_land := Vector2.DOWN
+	var best := INF
+	for a in 48:
+		var dir := Vector2.from_angle(TAU * a / 48.0)
+		for rad in range(30, 260, 10):
+			var q := spire + dir * rad
+			if q.x < 0 or q.y < 0 or q.x >= SIZE or q.y >= SIZE: break
+			if heights[int(q.y) * SIZE + int(q.x)] > 0.3 and zone[int(q.y) * SIZE + int(q.x)] != ZONE.SPIRE:
+				if rad < best: best = rad; to_land = dir
+				break
+	var d := Vector2i(signi(int(round(to_land.x))), 0) if absf(to_land.x) > absf(to_land.y) else Vector2i(0, signi(int(round(to_land.y))))
+	if d == Vector2i.ZERO: d = Vector2i(0, 1)
+	# Foot of the face: the first low cell out from the centre.
+	var foot := Vector2i(spire)
+	for t in range(0, 30):
+		var q := Vector2i(spire) + d * t
+		if heights[q.y * SIZE + q.x] < 0.9:
+			foot = q
+			break
+	var sys := 1000
+	caves.append(foot)
+	cave_dirs.append(d)
+	cave_ground.append(false)
+	cave_kinds.append(Cave.KIND.ICE)
+	cave_sys.append(sys)
+	var top := Vector2i(spire) + d * 2
+	caves.append(top)
+	cave_dirs.append(d)
+	cave_ground.append(true)
+	cave_kinds.append(Cave.KIND.ICE)
+	cave_sys.append(sys)
+	var side := Vector2(-d.y, d.x)
+	spire_nest = spire + side * 5.5
+
 # --- Walkable slopes --------------------------------------------------------
 
 const SLOPE_GAP := 30.0     # metres between worn slopes along the cliffs
@@ -1923,7 +2053,7 @@ func _slopes() -> void:
 	for j in range(8, SIZE - 8, 2):
 		for i in range(8, SIZE - 8, 2):
 			var k := j * SIZE + i
-			if water_kind[k] != 0 or heights[k] < 0.6: continue
+			if water_kind[k] != 0 or heights[k] < 0.6 or zone[k] == ZONE.SPIRE: continue
 			if heights[k] - minf(minf(heights[k + 2], heights[k - 2]), minf(heights[k + 2 * SIZE], heights[k - 2 * SIZE])) >= 1.5:
 				cands.append(k)
 	# Random order, then keep sites far enough apart (16 m buckets).

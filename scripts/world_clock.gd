@@ -18,6 +18,8 @@ var sun: DirectionalLight3D
 var lamp: OmniLight3D
 var time := 0.3          # days since start; .25 sunrise, .75 sunset
 var weather := "clear"
+var forced := ""          # a legend's own weather where you stand (Legends sets it)
+var _forced_on := false
 var weather_left := 150.0
 var wet := 0.0
 var cold := 0.5          # island's mean temperature, 0..1
@@ -125,13 +127,19 @@ func _process(delta: float) -> void:
 	if env == null: return
 	time += delta / DAY_LEN
 	weather_left -= delta
-	if weather_left <= 0.0: _roll()
+	if forced != "":
+		weather = forced
+		_forced_on = true
+	elif _forced_on:
+		_forced_on = false
+		_roll()
+	if weather_left <= 0.0 and forced == "": _roll()
 	RenderingServer.global_shader_parameter_set("season", season_blend())
 	# Weather that doesn't suit where you've walked to rolls again.
 	check_left -= delta
 	if check_left <= 0.0:
 		check_left = 4.0
-		if weather_left < 9000.0 and not weather in _allowed(): _roll()
+		if weather_left < 9000.0 and forced == "" and not weather in _allowed(): _roll()
 	# Sun: up from .25 to .75, highest at noon.
 	var f := fmod(time, 1.0)
 	var elev := sin((f - 0.25) * TAU)

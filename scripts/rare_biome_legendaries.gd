@@ -8,7 +8,7 @@ extends RefCounted
 
 const HABITATS := {
     # Original PokeWilds set (no extra conditions).
-    "articuno":"SNOW", "moltres":"VOLCANO", "zapdos":"OASIS",
+    "moltres":"VOLCANO", "zapdos":"OASIS",   # Articuno: its Frozen Spire (legends.gd)
     "entei":"MOUNTAIN", "suicune":"SNOW", "raikou":"OASIS",
     "arceus":"ANYWHERE", "celebi":"DEEP_FOREST",
     # Creature Game: Mew's islet (legend_faraway); also the deep-forest Mew.
