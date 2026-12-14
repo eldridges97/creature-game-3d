@@ -158,6 +158,31 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 					var tp := Vector3(i + rng.randf_range(-0.5, 0.5), 0.0, j + rng.randf_range(-0.5, 0.5))
 					tp.y = gen.height_at(tp.x, tp.z)
 					_add(spots, "tall_tuft", tp)
+	# Rubble beside cave mouths (as in the 3D games): a few rocks either
+	# side of about two in three, never in the way in.
+	for n in gen.caves.size():
+		var cr := RandomNumberGenerator.new()
+		cr.seed = seed_value * 13 + n * 7919
+		if cr.randf() < 0.33: continue
+		var c := Vector2(gen.caves[n]) + Vector2(0.5, 0.5)
+		var d := Vector2(gen.cave_dirs[n])
+		var side := Vector2(-d.y, d.x)
+		var base := gen.heights[gen.caves[n].y * s + gen.caves[n].x]
+		var g0 := gen.ground_id[gen.caves[n].y * s + gen.caves[n].x]
+		var rock := "rock1_color"
+		if g0 == G.VOLCANO: rock = "rock_volcano1"
+		elif g0 == G.SNOW or g0 == G.ICE: rock = "rock_ice2"
+		elif g0 == G.ALPINE or g0 == G.FLOOR or g0 == G.TAIGA: rock = "rock4"
+		for r in cr.randi_range(2, 4):
+			var sg := -1.0 if r % 2 == 0 else 1.0
+			var along := cr.randf_range(0.4, 1.8) if not gen.cave_ground[n] else -cr.randf_range(0.3, IslandGen.RAMP_LEN)
+			var q := c + side * sg * cr.randf_range(1.9, 2.7) + d * along
+			var y := gen.height_at(q.x, q.y)
+			var want := base if not gen.cave_ground[n] else base
+			if absf(y - want) > 0.6 or gen.water_depth(q.x, q.y) > 0.0: continue
+			var rp := Vector3(q.x, y, q.y)
+			_add(spots, rock, rp)
+			solid.append(rp)
 	var count := 0
 	objects.clear()
 	shapes.clear()

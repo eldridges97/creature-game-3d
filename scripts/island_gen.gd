@@ -81,6 +81,7 @@ var caves: Array[Vector2i] = []
 var cave_dirs: Array[Vector2i] = []      # each mouth faces this way (out of the cliff)
 var cave_kinds: Array[int] = []          # Cave.KIND per mouth
 var cave_sys: Array[int] = []            # mouths with the same id share one cave
+var mouth_orig: Array = []                # per mouth: {fine index: height before the cut}
 var cave_tops: Array[float] = []         # cliff height above each mouth
 var cave_ground: Array[bool] = []        # true: a ramp down into flat ground, not a cliff mouth
 const RAMP := 2.2                        # how far a ground entrance goes down
@@ -1686,6 +1687,7 @@ func _caves() -> void:
 	cave_kinds.clear()
 	cave_sys.clear()
 	cave_tops.clear()
+	mouth_orig.clear()
 	cave_ground.clear()
 	var face := {}
 	var rng := RandomNumberGenerator.new()
@@ -1824,6 +1826,7 @@ func _mouths() -> void:
 				if t < t_a or t > t_b or absf(v.dot(side)) > 1.3: continue
 				var gk := cj * SIZE + ci
 				if wear.has(ground_id[gk]): ground_id[gk] = wear[ground_id[gk]]
+		var orig := {}   # fine index -> height before the cut (main rebuilds the roof from it)
 		var f0 := Vector2i(((c - Vector2(6, 6)) * FINE).floor())
 		for fj in range(f0.y, f0.y + 12 * FINE + 1):
 			for fi in range(f0.x, f0.x + 12 * FINE + 1):
@@ -1837,11 +1840,18 @@ func _mouths() -> void:
 					var u := clampf((t + 0.5) / (RAMP_LEN - 0.2), 0.0, 1.0)
 					var y := h - RAMP * lerpf(u, u * u * (3.0 - 2.0 * u), 0.5)
 					# Runs on under the arch (main roofs it) so the opening stays open.
-					var wg := (1.0 - smoothstep(1.0, 1.5, s)) * (1.0 - smoothstep(RAMP_LEN + 1.6, RAMP_LEN + 1.9, t))
-					if wg > 0.0: fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], y, wg))
+					# Ends at a wall just past the opening: the ground above stays
+					# whole (no roof to rebuild; a roof slab never sat flush).
+					var wg := (1.0 - smoothstep(1.0, 1.5, s)) * (1.0 - smoothstep(RAMP_LEN - 0.15, RAMP_LEN + 0.05, t))
+					if wg > 0.0:
+						if not orig.has(k): orig[k] = fine_heights[k]
+						fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], y, wg))
 					continue
 				var w := (1.0 - smoothstep(0.85, 1.35, s)) * (1.0 - smoothstep(2.4, 2.9, t)) * smoothstep(-0.6, 0.0, t)
-				if w > 0.0: fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], h, w))
+				if w > 0.0:
+					if not orig.has(k): orig[k] = fine_heights[k]
+					fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], h, w))
+		mouth_orig.append(orig)
 
 ## Mouths sharing cave n's cave, in exit order (n's own among them).
 func cave_members(n: int) -> Array[int]:

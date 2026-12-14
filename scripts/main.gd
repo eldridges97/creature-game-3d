@@ -828,31 +828,83 @@ func _cave_mouth(n: int, mat: Material) -> Node3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var out := Vector3(d.x, 0, d.y)
-	var steps := 16
-	# Rough rock: the roof's front edge and top wander a little per column.
-	var rough := func(k: int) -> Vector2:
-		var a := fposmod(sin(float(k * 7 + n * 31) * 12.9898) * 43758.5453, 1.0)
-		var b := fposmod(sin(float(k * 13 + n * 17) * 78.233) * 12543.123, 1.0)
-		var edge := absf(-1.5 + 3.0 * k / steps) / 1.5
-		return Vector2((a - 0.5) * 0.35 + edge * 0.35, (b - 0.6) * 0.3 - edge * 0.25)
-	for k in steps:
-		var s0 := -1.5 + 3.0 * k / steps
-		var s1 := -1.5 + 3.0 * (k + 1) / steps
-		var y0: float = open_y.call(s0)
-		var y1: float = open_y.call(s1)
-		var r0: Vector2 = rough.call(k)
-		var r1: Vector2 = rough.call(k + 1)
-		var f0 := t0 + r0.x
-		var f1 := t0 + r1.x
-		var h0 := top + (0.0 if gen.cave_ground[n] else r0.y)
-		var h1 := top + (0.0 if gen.cave_ground[n] else r1.y)
-		# Face, ceiling of the opening, roof.
-		_mouth_quad(st, at.call(s0, f0, y0), at.call(s1, f1, y1), at.call(s1, f1, h1), at.call(s0, f0, h0), out)
+	# Flush with the land, as in the 3D games: the rock the mouth was cut
+	# from comes back as terrain (same heights, colours and material), so
+	# the cliff top or the ground over a ground entrance runs on unbroken.
+	# Only the face gets a hole: a slightly arched opening with a thin rim.
+	var orig: Dictionary = gen.mouth_orig[n] if n < gen.mouth_orig.size() else {}
+	var FS := IslandGen.FS
+	var F := float(IslandGen.FINE)
+	var arch_top := minf(h + 2.0, top - 0.35)
+	var arch := func(sv: float) -> float:
+		var u := absf(sv) / 0.95
+		if u >= 1.0: return h - 0.4
+		return minf(h + 1.45 + (arch_top - h - 1.45) * sqrt(1.0 - u * u), arch_top)
+	var keep := func(k: int) -> bool:
+		if not orig.has(k): return false
+		var v := Vector2(k % FS, k / FS) / F - c
+		var tv := -v.dot(d)
+		if gen.cave_ground[n]: return false
+		return float(orig[k]) >= arch_top + 0.2 and tv >= -0.2
+	var hy := func(k: int) -> float:
+		return float(orig[k]) if orig.has(k) else gen.fine_heights[k]
+	for k in orig:
+		var i := int(k) % FS
+		var j := int(k) / FS
+		var corners := [k, k + 1, k + FS, k + FS + 1]
+		var ok := true
+		for q in corners:
+			if not keep.call(q): ok = false
+		if not ok: continue
+		var pts: Array[Vector3] = []
+		var cols := []
+		for q in corners:
+			pts.append(Vector3(float(q % FS) / F, float(hy.call(q)) + 0.01, float(q / FS) / F))
+			cols.append(gen.fine_colors[q])
+		var e1: Vector3 = pts[2] - pts[0]
+		var e2: Vector3 = pts[1] - pts[0]
+		var nrm := e1.cross(e2).normalized()
+		if nrm.y < 0.0: nrm = -nrm
+		for v in [0, 1, 3, 0, 3, 2]:
+			st.set_normal(nrm)
+			st.set_color(cols[v])
+			st.add_vertex(pts[v])
+	# The face: per column, from the opening (or the floor beside it) up to
+	# where the rebuilt rock starts.
+	var cols_n := 24
+	var face_at := func(sv: float) -> Vector2:   # (t, height) of the rock's front edge
+		var t := -0.6
+		while t < 3.0:
+			var p := c + side * sv - d * t
+			var k := int(round(p.y * F)) * FS + int(round(p.x * F))
+			if keep.call(k): return Vector2(t, hy.call(k))
+			t += 0.25
+		# Ground entrance: the wall's top is the ground just past it.
+		var g := c + side * sv - d * (t0 + 0.6)
+		return Vector2(t0, gen.height_at(g.x, g.y) + 0.02)
+	var rimc := gen.fine_colors[int(round(c.y * F)) * FS + int(round(c.x * F))]
+	# A ground entrance: the pit's own rock end is the wall; just the dark
+	# arch on it (anything built there stood out of the ground).
+	var half := 1.45
+	if gen.cave_ground[n]: cols_n = 0
+	for q in cols_n:
+		var s0 := -half + 2.0 * half * q / cols_n
+		var s1 := -half + 2.0 * half * (q + 1) / cols_n
+		var a0: Vector2 = face_at.call(s0)
+		var a1: Vector2 = face_at.call(s1)
+		var y0: float = arch.call(s0)
+		var y1: float = arch.call(s1)
+		var p: Array[Vector3] = [at.call(s0, a0.x, y0), at.call(s1, a1.x, y1), at.call(s1, a1.x, a1.y), at.call(s0, a0.x, a0.y)]
+		_mouth_quad(st, p[0], p[1], p[2], p[3], out, [rimc, rimc, rimc, rimc])
+		# Ceiling of the opening, back into the dark.
 		if y0 > h or y1 > h:
-			_mouth_quad(st, at.call(s0, f0, y0), at.call(s1, f1, y1), at.call(s1, t1, y1), at.call(s0, t1, y0), Vector3.DOWN)
-		_mouth_quad(st, at.call(s0, f0, h0), at.call(s1, f1, h1), at.call(s1, t1, top - 0.1), at.call(s0, t1, top - 0.1), Vector3.UP)
-	for sg in [-1.5, 1.5]:
-		_mouth_quad(st, at.call(sg, t0, h - 0.4), at.call(sg, t1, h - 0.4), at.call(sg, t1, top), at.call(sg, t0, top), Vector3(side.x, 0, side.y) * signf(sg))
+			var deep := 0.06 if gen.cave_ground[n] else 2.2
+			_mouth_quad(st, p[0], p[1], at.call(s1, a1.x + deep, y1), at.call(s0, a0.x + deep, y0), Vector3.DOWN, [rimc, rimc, rimc, rimc])
+			# Rim: a thin lip of rock standing out round the arch (cliffs).
+			if gen.cave_ground[n]: continue
+			var o := out * 0.14
+			_mouth_quad(st, p[0] + o, p[1] + o, p[1] + o + Vector3(0, 0.28, 0), p[0] + o + Vector3(0, 0.28, 0), out, [rimc, rimc, rimc, rimc])
+			_mouth_quad(st, p[0], p[1], p[1] + o, p[0] + o, Vector3.DOWN, [rimc, rimc, rimc, rimc])
 	var mi := MeshInstance3D.new()
 	mi.mesh = st.commit()
 	mi.material_override = mat
@@ -862,8 +914,23 @@ func _cave_mouth(n: int, mat: Material) -> Node3D:
 	dk.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var black := Color(0, 0, 0, 1)
 	var clear := Color(0, 0, 0, 0)
-	var back := t0 + 1.6
-	_mouth_quad(dk, at.call(-1.0, back, h - 0.2), at.call(1.0, back, h - 0.2), at.call(1.0, back, h + 1.8), at.call(-1.0, back, h + 1.8), out, [black, black, black, black])
+	var back := t0 + (0.08 if gen.cave_ground[n] else 1.6)
+	if gen.cave_ground[n]:
+		var wall_t := func(sv: float) -> float:
+			var t := t0 - 0.5
+			while t < t0 + 1.5:
+				var g := c + side * sv - d * t
+				if gen.height_at(g.x, g.y) > h + 1.0: return t
+				t += 0.05
+			return t0
+		for q in 16:
+			var s0 := -0.95 + 1.9 * q / 16.0
+			var s1 := -0.95 + 1.9 * (q + 1) / 16.0
+			var w0: float = wall_t.call(s0) - 0.06
+			var w1: float = wall_t.call(s1) - 0.06
+			_mouth_quad(dk, at.call(s0, w0, h - 0.2), at.call(s1, w1, h - 0.2), at.call(s1, w1, arch.call(s1)), at.call(s0, w0, arch.call(s0)), out, [black, black, black, black])
+	else:
+		_mouth_quad(dk, at.call(-1.0, back, h - 0.2), at.call(1.0, back, h - 0.2), at.call(1.0, back, minf(h + 1.8, arch_top)), at.call(-1.0, back, minf(h + 1.8, arch_top)), out, [black, black, black, black])
 	_mouth_quad(dk, at.call(-1.0, t0 - 0.3, h + 0.03), at.call(1.0, t0 - 0.3, h + 0.03), at.call(1.0, back, h + 0.03), at.call(-1.0, back, h + 0.03), Vector3.UP, [clear, clear, black, black])
 	var dmi := MeshInstance3D.new()
 	dmi.mesh = dk.commit()
