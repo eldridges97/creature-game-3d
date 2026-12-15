@@ -163,7 +163,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	for n in gen.caves.size():
 		var cr := RandomNumberGenerator.new()
 		cr.seed = seed_value * 13 + n * 7919
-		if cr.randf() < 0.33 or gen.cave_kinds[n] == Cave.KIND.ICE: continue
+		if cr.randf() < 0.33 or gen.cave_sys[n] == 1000: continue
 		var c := Vector2(gen.caves[n]) + Vector2(0.5, 0.5)
 		var d := Vector2(gen.cave_dirs[n])
 		var side := Vector2(-d.y, d.x)

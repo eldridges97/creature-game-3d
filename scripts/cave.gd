@@ -14,16 +14,34 @@ extends RefCounted
 ## ICE: the Frozen Spire's cave (Articuno). Three ice-floor rooms, each a
 ## sliding puzzle (you slide until a rock or wall stops you), from the
 ## shore mouth up to the summit mouth.
-enum KIND { ROCK, DEEP, SEA, CRYSTAL, ICE }
+## STORM: Storm Peak (Zapdos): bands of charged rock across each room
+## flare in turn; time your crossing (caught on one, you're thrown back).
+## MAGMA: Caldera Nest (Moltres): lava channels across each room; push
+## the boulders in to crust them over (leave the room and they reset).
+enum KIND { ROCK, DEEP, SEA, CRYSTAL, ICE, STORM, MAGMA }
 const ROUTES := {KIND.ROCK: ["cave_deep1", "cave_rock1"], KIND.DEEP: ["cave_deep1", "cave_deep1"],
-	KIND.SEA: ["cave_sea1", "cave_sea1"], KIND.CRYSTAL: ["cave_deep1", "cave_rock1"], KIND.ICE: ["iceberg1", "snow1"]}
+	KIND.SEA: ["cave_sea1", "cave_sea1"], KIND.CRYSTAL: ["cave_deep1", "cave_rock1"], KIND.ICE: ["iceberg1", "snow1"],
+	KIND.STORM: ["islet_peak1", "cave_rock1"], KIND.MAGMA: ["islet_volcano1", "cave_deep1"]}
 var W := 44
 var H := 36
 var kind := KIND.ROCK
 var exits: Array[int] = []   # exit columns along the bottom
 var pools := PackedByteArray()
 var ice := PackedByteArray()     # 1: slippery floor
-var rocks := PackedByteArray()   # 1: a rock standing on the ice (blocks; drawn as a sprite)
+var rocks := PackedByteArray()   # 1: blocked but drawn as floor (ice rocks, lava, boulders)
+# Storm Peak: band id + 1 per cell; [room, phase, live seconds] per band.
+var band := PackedInt32Array()
+var bands: Array = []
+var band_mats: Array = []
+var storm_t := 0.0
+const STORM_PERIOD := 2.6
+const STORM_BANDS := [[[31], [29], [27, 26]], [[17], [15, 14], [12]], [[12, 13], [15]]]
+const STORM_LIVE := [1.0, 1.3, 1.6]
+# Caldera Nest: lava cells and boulders (cell -> node), each room's start.
+var lava := {}
+var boulders := {}
+var boulder_start: Array = [[], [], []]
+const MAGMA_LAVA := [[28], [15, 12], [13, 14]]
 var depth := 0               # 0 the cave you walk into, 1 the floor below
 var down := Vector3.ZERO     # pit to the floor below (world), if down_kind > 0
 var down_kind := 0           # 0 none, 1 ladder, 2 hole
@@ -83,7 +101,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 	kind = new_kind
 	depth = floor_depth
 	if depth > 0: exit_count = 1
-	var open := _ice_layout(rng) if kind == KIND.ICE else _rock_layout(rng, exit_count)
+	var open := _ice_layout(rng) if kind >= KIND.ICE else _rock_layout(rng, exit_count)
 	var ex := exits[0]
 	# Keep only what you can reach from the entrance.
 	var dist := PackedInt32Array()
@@ -96,7 +114,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 		var k: int = queue.pop_front()
 		for d in [1, -1, W, -W]:
 			var q: int = k + d
-			if q >= 0 and q < W * H and open[q] == 1 and dist[q] < 0:
+			if q >= 0 and q < W * H and (open[q] == 1 or (not rocks.is_empty() and rocks[q] == 1)) and dist[q] < 0:
 				dist[q] = dist[k] + 1
 				if dist[q] > dist[far]: far = q
 				queue.append(q)
@@ -148,7 +166,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 	open_cells = open
 	# The way down: an open spot well inside, away from the far end (the
 	# pedestal), the bottom and any pool.
-	if depth == 0 and kind != KIND.ICE and rng.randf() < 0.55:
+	if depth == 0 and kind < KIND.ICE and rng.randf() < 0.55:
 		var cands: Array[int] = []
 		for j in range(3, H - 9):
 			for i in range(3, W - 3):
@@ -172,6 +190,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 	if depth == 0: _exit_light()
 	root.add_child(_bodies(open, height))
 	_decor(open, dist, dist[far], rng, far)
+	if kind == KIND.STORM or kind == KIND.MAGMA: _bird_props()
 	entry = entry_for(0)
 	exit_z = ORIGIN.z + H - 1.6
 
@@ -204,6 +223,11 @@ func _ice_layout(rng: RandomNumberGenerator) -> PackedByteArray:
 	floor_rect.call(Rect2i(36, 17, 3, 25))   # room 3 down to the summit exit
 	floor_rect.call(Rect2i(7, 38, 2, 4))
 	floor_rect.call(Rect2i(37, 38, 2, 4))
+	if kind != KIND.ICE:
+		for room in ICE_ROOMS: floor_rect.call(room[0])
+		if kind == KIND.STORM: _storm_rooms(rng)
+		if kind == KIND.MAGMA: _magma_rooms(rng, open)
+		return open
 	for room in ICE_ROOMS:
 		var r: Rect2i = room[0]
 		floor_rect.call(r)
@@ -226,6 +250,237 @@ func _ice_layout(rng: RandomNumberGenerator) -> PackedByteArray:
 		for k in W * H:
 			if best[k] == 1: rocks[k] = 1; open[k] = 0
 	return open
+
+func _storm_rooms(rng: RandomNumberGenerator) -> void:
+	band.resize(W * H); band.fill(0)
+	bands.clear()
+	for n in ICE_ROOMS.size():
+		var r: Rect2i = ICE_ROOMS[n][0]
+		for rows in STORM_BANDS[n]:
+			bands.append([n, rng.randf() * STORM_PERIOD, STORM_LIVE[n]])
+			for j in rows:
+				for i in range(r.position.x, r.end.x): band[j * W + i] = bands.size()
+
+## Band at a cell is striking now (2), about to (1), or quiet (0).
+func band_state(c: Vector2i) -> int:
+	if band.is_empty() or c.x < 0 or c.y < 0 or c.x >= W or c.y >= H: return 0
+	var b := band[c.y * W + c.x]
+	if b == 0: return 0
+	return _band_phase(b - 1)
+
+func _band_phase(b: int) -> int:
+	var t := fmod(storm_t + float(bands[b][1]), STORM_PERIOD)
+	if t < float(bands[b][2]): return 2
+	if t > STORM_PERIOD - 0.6: return 1
+	return 0
+
+## Room a cell is in (its ice/charged/lava room), or -1.
+func room_of(c: Vector2i) -> int:
+	for n in ICE_ROOMS.size():
+		if (ICE_ROOMS[n][0] as Rect2i).has_point(c): return n
+	return -1
+
+func _magma_rooms(rng: RandomNumberGenerator, open: PackedByteArray) -> void:
+	for n in ICE_ROOMS.size():
+		var r: Rect2i = ICE_ROOMS[n][0]
+		var col := rng.randi_range(r.position.x + 1, r.end.x - 2)
+		var rows: Array = MAGMA_LAVA[n]
+		for j in rows:
+			for i in range(r.position.x, r.end.x):
+				lava[Vector2i(i, j)] = null
+				open[j * W + i] = 0
+				rocks[j * W + i] = 1
+		var starts: Array = []
+		if n == 2:
+			# Two rows of lava: two boulders down one column.
+			starts = [Vector2i(col, 11), Vector2i(col, 9)]
+		else:
+			# Room 1: two below its lava; room 2: one below each row of lava
+			# (the second sits on the strip between, pushed from it).
+			for j in rows:
+				var gap := 2 if int(j) == int(rows[0]) else 1
+				starts.append(Vector2i(rng.randi_range(r.position.x + 1, r.end.x - 2), int(j) + gap))
+		boulder_start[n] = starts
+		for c in starts:
+			boulders[c] = null
+			open[c.y * W + c.x] = 0
+			rocks[c.y * W + c.x] = 1
+
+## Storm bands and lava drawn over the floor, boulders as sprites; lava
+## and boulders get their own bodies (they change).
+func _bird_props() -> void:
+	if kind == KIND.STORM:
+		for b in bands.size():
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			for k in W * H:
+				if band[k] != b + 1: continue
+				var x := float(k % W)
+				var z := float(k / W)
+				for v in [Vector3(x, 0.05, z), Vector3(x + 1, 0.05, z), Vector3(x + 1, 0.05, z + 1), Vector3(x, 0.05, z), Vector3(x + 1, 0.05, z + 1), Vector3(x, 0.05, z + 1)]:
+					st.add_vertex(v)
+			var m := StandardMaterial3D.new()
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			var mi := MeshInstance3D.new()
+			mi.mesh = st.commit()
+			mi.material_override = m
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(mi)
+			band_mats.append(m)
+		for n in ICE_ROOMS.size():
+			var l := OmniLight3D.new()
+			l.light_color = Color(0.75, 0.8, 1.0)
+			l.omni_range = 10.0
+			l.light_energy = 1.2
+			var rc := Vector2((ICE_ROOMS[n][0] as Rect2i).get_center())
+			l.position = Vector3(rc.x, 2.5, rc.y)
+			root.add_child(l)
+		tick(0.0)
+		return
+	var lm := StandardMaterial3D.new()
+	lm.albedo_color = Color(1.0, 0.35, 0.05)
+	lm.emission_enabled = true
+	lm.emission = Color(1.0, 0.4, 0.05)
+	lm.emission_energy_multiplier = 1.6
+	for c in lava.keys():
+		var q := PlaneMesh.new()
+		q.size = Vector2(1, 1)
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		mi.material_override = lm
+		mi.position = Vector3(c.x + 0.5, 0.04, c.y + 0.5)
+		mi.add_child(_cell_body())
+		root.add_child(mi)
+		lava[c] = mi
+	for n in ICE_ROOMS.size():
+		var l := OmniLight3D.new()
+		l.light_color = Color(1.0, 0.5, 0.2)
+		l.omni_range = 10.0
+		l.light_energy = 1.6
+		var rc := Vector2((ICE_ROOMS[n][0] as Rect2i).get_center())
+		l.position = Vector3(rc.x, 2.5, rc.y)
+		root.add_child(l)
+	for c in boulders.keys(): boulders[c] = _boulder(c)
+
+func _cell_body() -> StaticBody3D:
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(0.96, 4, 0.96)
+	cs.shape = box
+	cs.position = Vector3(0, 2, 0)
+	body.add_child(cs)
+	return body
+
+func _boulder(c: Vector2i) -> Node3D:
+	var sp := Sprite3D.new()
+	sp.texture = load("res://assets/cave/cave_boulder1.png")
+	sp.pixel_size = Flora.PX
+	sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
+	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	sp.offset = Vector2(0, sp.texture.get_height() * 0.5)
+	sp.position = Vector3(c.x + 0.5, 0, c.y + 0.5)
+	sp.add_child(_cell_body())
+	root.add_child(sp)
+	return sp
+
+## Storm bands: faint when quiet, brighter as they charge, a flickering
+## white-yellow strike.
+func tick(delta: float) -> void:
+	storm_t += delta
+	for b in band_mats.size():
+		var st := _band_phase(b)
+		var a := 0.07 if st == 0 else (0.3 if st == 1 else 0.75 + 0.25 * sin(storm_t * 60.0))
+		(band_mats[b] as StandardMaterial3D).albedo_color = Color(1.0, 0.95, 0.45, a)
+
+func has_boulder(c: Vector2i) -> bool:
+	return boulders.has(c)
+
+## Push the boulder at c one cell along d: onto free floor, or into lava
+## (crusting it over: the boulder's gone and the cell is floor).
+func push(c: Vector2i, d: Vector2i) -> bool:
+	if not boulders.has(c): return false
+	var to := c + d
+	if to.x < 0 or to.y < 0 or to.x >= W or to.y >= H or boulders.has(to): return false
+	var node: Node3D = boulders[c]
+	if lava.has(to):
+		(lava[to] as Node3D).queue_free()
+		lava.erase(to)
+		node.queue_free()
+		boulders.erase(c)
+		_set_floor(c, true)
+		_set_floor(to, true)
+		return true
+	if open_cells[to.y * W + to.x] == 0: return false
+	boulders.erase(c)
+	boulders[to] = node
+	node.position = Vector3(to.x + 0.5, 0, to.y + 0.5)
+	_set_floor(c, true)
+	_set_floor(to, false)
+	return true
+
+func _set_floor(c: Vector2i, walk: bool) -> void:
+	open_cells[c.y * W + c.x] = 1 if walk else 0
+	rocks[c.y * W + c.x] = 0 if walk else 1
+
+## Room n's boulders back where they started (unless its lava's crossed).
+func reset_room(n: int) -> void:
+	var r: Rect2i = ICE_ROOMS[n][0]
+	var moved := false
+	for c in boulders.keys():
+		if r.has_point(c) and not c in boulder_start[n]: moved = true
+	var used := 0
+	for c in boulder_start[n]:
+		if not boulders.has(c): used += 1
+	if not moved and used == 0: return
+	if room_crossed(n): return
+	# Lava comes back too where it was filled.
+	for c in boulders.keys():
+		if r.has_point(c):
+			(boulders[c] as Node3D).queue_free()
+			boulders.erase(c)
+			_set_floor(c, true)
+	var lm: Material = null
+	for c in lava.keys(): lm = (lava[c] as MeshInstance3D).material_override; break
+	for j in MAGMA_LAVA[n]:
+		for i in range(r.position.x, r.end.x):
+			var c := Vector2i(i, j)
+			if lava.has(c): continue
+			var q := PlaneMesh.new()
+			q.size = Vector2(1, 1)
+			var mi := MeshInstance3D.new()
+			mi.mesh = q
+			mi.material_override = lm
+			mi.position = Vector3(c.x + 0.5, 0.04, c.y + 0.5)
+			mi.add_child(_cell_body())
+			root.add_child(mi)
+			lava[c] = mi
+			_set_floor(c, false)
+	for c in boulder_start[n]:
+		boulders[c] = _boulder(c)
+		_set_floor(c, false)
+
+## Can you walk through room n now (way in to way out)?
+func room_crossed(n: int) -> bool:
+	var room: Array = ICE_ROOMS[n]
+	var r: Rect2i = room[0]
+	var seen := {}
+	var queue: Array = room[1].duplicate()
+	for c in queue: seen[c] = true
+	while not queue.is_empty():
+		var c: Vector2i = queue.pop_front()
+		if c in room[2]: return true
+		for d: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var q := c + d
+			if seen.has(q) or not (r.has_point(q) or q in room[2]): continue
+			if open_cells[q.y * W + q.x] == 0: continue
+			seen[q] = true
+			queue.append(q)
+	return false
 
 ## Fewest slides through an ice room from a way-in cell to a way-out cell,
 ## or -1 if impossible or you could get stuck somewhere.
@@ -506,6 +761,7 @@ func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: in
 			if depth == 0 and j >= H - 1 and (i in exits or i + 1 in exits): solid = false
 			kinds[o] = 22 if solid else (21 if rng.randf() < 0.25 else 20)
 			if not solid and i >= 0 and j >= 0 and i < W and j < H and not ice.is_empty() and ice[j * W + i] == 1: kinds[o] = IslandGen.G.ICE
+			if not solid and lava.has(Vector2i(i, j)): kinds[o] = IslandGen.G.VOLCANO
 			kinds[o + 1] = strip
 			kinds[o + 2] = 128
 			kinds[o + 3] = 255
@@ -521,7 +777,8 @@ func _mesh(open: PackedByteArray, height: PackedFloat32Array, strip: int, ex: in
 	mat.set_shader_parameter("depth_dark", 0.92)
 	mat.set_shader_parameter("level_h", WALL)
 	mat.set_shader_parameter("shore_y", 0.0)
-	var tint: Color = {KIND.ROCK: Color(1, 1, 1), KIND.DEEP: Color(0.72, 0.7, 0.74), KIND.SEA: Color(0.82, 0.92, 1.0), KIND.CRYSTAL: Color(0.92, 0.84, 1.0), KIND.ICE: Color(0.86, 0.95, 1.08)}[kind]
+	var tint: Color = {KIND.ROCK: Color(1, 1, 1), KIND.DEEP: Color(0.72, 0.7, 0.74), KIND.SEA: Color(0.82, 0.92, 1.0), KIND.CRYSTAL: Color(0.92, 0.84, 1.0), KIND.ICE: Color(0.86, 0.95, 1.08),
+		KIND.STORM: Color(0.9, 0.92, 1.0), KIND.MAGMA: Color(1.08, 0.86, 0.78)}[kind]
 	if depth > 0: tint *= 0.78
 	mat.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 	var mi := MeshInstance3D.new()
@@ -649,6 +906,7 @@ func _bodies(open: PackedByteArray, height: PackedFloat32Array) -> StaticBody3D:
 		if open[k] == 1: continue
 		var i := k % W
 		var j := k / W
+		if lava.has(Vector2i(i, j)) or boulders.has(Vector2i(i, j)): continue
 		var edge := false
 		for d in [1, -1, W, -W]:
 			var q: int = k + d
@@ -683,6 +941,7 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 	for k in W * H:
 		if open[k] == 0 or dist[k] < 6: continue
 		if not ice.is_empty() and ice[k] == 1: continue
+		if kind >= KIND.ICE and room_of(Vector2i(k % W, k / W)) >= 0: continue
 		var p := Vector3(k % W + 0.5 + rng.randf_range(-0.2, 0.2), 0, k / W + 0.5 + rng.randf_range(-0.2, 0.2))
 		if down_kind > 0 and p.distance_to(down - ORIGIN) < 2.4: continue
 		if depth > 0 and p.distance_to(up - ORIGIN) < 2.4: continue
@@ -709,9 +968,9 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		if name == "": continue
 		if not spots.has(name): spots[name] = []
 		spots[name].append(p)
-		if name != "cave_rocks1" and kind != KIND.ICE: solid.append(p)
+		if name != "cave_rocks1" and kind < KIND.ICE: solid.append(p)
 	# The Regi pedestal at the far end (top floor only).
-	if depth == 0 and kind != KIND.ICE:
+	if depth == 0 and kind < KIND.ICE:
 		pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
 		spots["cave1_regipedistal1"] = [pedestal - ORIGIN]
 	# Ladders: down into the pit, and up from the lower floor.

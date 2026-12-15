@@ -69,6 +69,10 @@ const ZONE_ROUTES := ["", "sandbar1", "islet_peak1", "islet_volcano1", "iceberg1
 ## low ice shelf, floes round it. Too tall to Rock Climb; a cave from the
 ## shore climbs inside to a mouth on the summit, where the nest is.
 var spire := Vector2(-1, -1)
+## Which bird's landmark: articuno (Frozen Spire, cold islands), moltres
+## (Caldera Nest, volcanic islands) or zapdos (Storm Peak, the rest).
+var spire_bird := ""
+var spire_reach := 15.0   # no Rock Climb this close to the centre
 var spire_nest := Vector2(-1, -1)
 var spire_r := 11.0
 const SPIRE_TOP := 30.0
@@ -1242,7 +1246,11 @@ func _ground() -> void:
 					ZONE.ROCK_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.FLOOR
 					ZONE.VOLCANO_ISLET: if water_kind[k] == 0 and h > 0.3: g = G.VOLCANO if n > -0.1 else G.ASH
 					ZONE.ICEBERG: if water_kind[k] == 0: g = G.ICE if n > -0.3 else G.SNOW
-					ZONE.SPIRE: if water_kind[k] == 0: g = G.SNOW if h > 4.0 else (G.ICE if n > -0.25 else G.SNOW)
+					ZONE.SPIRE: if water_kind[k] == 0:
+						match spire_bird:
+							"articuno": g = G.SNOW if h > 4.0 else (G.ICE if n > -0.25 else G.SNOW)
+							"zapdos": g = G.FLOOR if h > 4.0 or n > 0.0 else G.DIRT
+							_: g = G.ASH if h > 20.0 or n > 0.1 else G.VOLCANO
 				gi[k - r0 * SIZE] = g
 				# Cliff rock from the smooth climate only (no patch noise), so one
 				# face keeps one rock instead of alternating stripes of two.
@@ -1270,7 +1278,7 @@ func _ground() -> void:
 	strip_id = gs[1]
 	if spire.x >= 0:
 		for k in SIZE * SIZE:
-			if zone[k] == ZONE.SPIRE: strip_id[k] = 3
+			if zone[k] == ZONE.SPIRE: strip_id[k] = {"articuno": 3, "zapdos": 7, "moltres": 6}[spire_bird]
 
 ## Glaciers (old game's): on cold islands, two or three tongues of blue
 ## ice flowing from the snowy heights down to the sea.
@@ -1931,7 +1939,10 @@ func _spire_plan() -> void:
 	spire = Vector2(-1, -1)
 	spire_nest = Vector2(-1, -1)
 	_floes.clear()
-	if _sum(TEMP_BIAS) > -0.15 and OS.get_environment("PW3D_SPIRE") == "": return
+	spire_bird = "articuno" if _sum(TEMP_BIAS) <= -0.15 else ("moltres" if is_volcanic() else "zapdos")
+	if OS.get_environment("PW3D_BIRD") != "": spire_bird = OS.get_environment("PW3D_BIRD")
+	spire_r = {"articuno": 11.0, "zapdos": 10.0, "moltres": 9.0}[spire_bird]
+	spire_reach = {"articuno": 15.0, "zapdos": 14.0, "moltres": 22.0}[spire_bird]
 	var r := RandomNumberGenerator.new()
 	r.seed = seed_value + 9091
 	_spire_noise = _noise(93, 1.0 / 7.0, 2)
@@ -1956,7 +1967,7 @@ func _spire_plan() -> void:
 			spire = c
 			break
 	if spire.x < 0: return
-	for f in 7:
+	for f in (7 if spire_bird == "articuno" else 0):
 		var a := TAU * f / 7.0 + r.randf_range(-0.3, 0.3)
 		_floes.append([spire + Vector2.from_angle(a) * r.randf_range(32.0, 48.0), r.randf_range(2.5, 4.5)])
 	for j in range(int(spire.y) - 60, int(spire.y) + 61):
@@ -1972,13 +1983,23 @@ func _spire_h(p: Vector2) -> float:
 	var nz := _spire_noise.get_noise_2d(p.x, p.y)
 	var d := p.distance_to(spire)
 	var rc := spire_r * (1.0 + 0.16 * nz)
-	var rs := SPIRE_SHELF * (1.0 + 0.15 * nz)
+	var rs := (SPIRE_SHELF + (9.0 if spire_bird == "moltres" else 0.0)) * (1.0 + 0.15 * nz)
 	var h := lerpf(0.55 + 0.12 * nz, -3.0, smoothstep(rs * 0.85, rs * 1.05, d))
 	for f in _floes:
 		var fd: float = p.distance_to(f[0]) / (float(f[1]) * (1.0 + 0.25 * nz))
 		if fd < 1.2: h = maxf(h, lerpf(0.4, -3.0, smoothstep(0.85, 1.15, fd)))
+	if spire_bird == "moltres":
+		# A steep cone, crater rim at 26 m round a flat ash floor at 23 m.
+		var base := rc + 11.0 * (1.0 + 0.1 * nz)
+		if d < base:
+			var cone := lerpf(26.0, 0.6, pow(clampf((d - rc) / (base - rc), 0.0, 1.0), 0.8))
+			if d < rc: cone = lerpf(23.0, 26.0, smoothstep(rc - 2.5, rc - 0.5, d))
+			h = maxf(h, cone)
+		return h
 	if d < rc + 0.8:
-		var top := SPIRE_TOP + 0.12 * nz
+		var top := (SPIRE_TOP if spire_bird == "articuno" else 34.0) + 0.12 * nz
+		# Storm Peak: a jagged crown of rock round a flat summit.
+		if spire_bird == "zapdos" and d > 6.5: top += 2.8 * absf(_spire_noise.get_noise_2d(p.x * 3.0, p.y * 3.0)) * smoothstep(6.5, 7.5, d)
 		h = lerpf(top, h, smoothstep(rc - 0.15, rc + 0.8, d))
 	return h
 
@@ -2023,16 +2044,17 @@ func _spire_mouths() -> void:
 			foot = q
 			break
 	var sys := 1000
+	var kind: int = {"articuno": Cave.KIND.ICE, "zapdos": Cave.KIND.STORM, "moltres": Cave.KIND.MAGMA}[spire_bird]
 	caves.append(foot)
 	cave_dirs.append(d)
 	cave_ground.append(false)
-	cave_kinds.append(Cave.KIND.ICE)
+	cave_kinds.append(kind)
 	cave_sys.append(sys)
 	var top := Vector2i(spire) + d * 2
 	caves.append(top)
 	cave_dirs.append(d)
 	cave_ground.append(true)
-	cave_kinds.append(Cave.KIND.ICE)
+	cave_kinds.append(kind)
 	cave_sys.append(sys)
 	var side := Vector2(-d.y, d.x)
 	spire_nest = spire + side * 5.5

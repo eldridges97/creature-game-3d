@@ -966,7 +966,7 @@ func _make_cave(floor_depth: int) -> Cave:
 	var strip: int = gen.strip_id[c.y * IslandGen.SIZE + c.x]
 	var sd := seed_value * 7 + gen.cave_sys[cave_n]
 	# Grey mountain stone inside, basalt on volcanic rock.
-	var rock := 3 if gen.cave_kinds[cave_n] == Cave.KIND.ICE else (6 if strip == 6 else 7)
+	var rock: int = {Cave.KIND.ICE: 3, Cave.KIND.STORM: 7, Cave.KIND.MAGMA: 6}.get(gen.cave_kinds[cave_n], 6 if strip == 6 else 7)
 	return Cave.new(sd if floor_depth == 0 else sd * 31 + 1, rock, gen.cave_kinds[cave_n], cave_members.size(), floor_depth)
 
 ## Down the pit or ladder (1), or back up the ladder (0).
@@ -1089,6 +1089,81 @@ func _pad_for(w: Vector2) -> Vector2:
 	var cy := cos(MonActor.cam_yaw)
 	return Vector2(w.x * cy - w.y * sy, w.x * sy + w.y * cy)
 
+func _cell_go(c: Vector2i) -> void:
+	player.global_position = Cave.ORIGIN + Vector3(c.x + 0.5, 0.05, c.y + 0.5)
+	player.velocity = Vector3.ZERO
+	for f in 3: await get_tree().physics_frame
+
+## Storm Peak: a live band throws you back; room 1 crossed on foot by
+## waiting at each band for it to go quiet.
+func _test_storm() -> void:
+	var r0: Rect2i = Cave.ICE_ROOMS[0][0]
+	var col := 7
+	var start: Vector2i = Cave.ICE_ROOMS[0][1][0]
+	# Zap: stand on the first band while it strikes.
+	var bc := Vector2i(col, 31)
+	while cave.band_state(bc) != 2: await get_tree().physics_frame
+	await _cell_go(bc)
+	for f in 3: await get_tree().process_frame
+	print("TEST storm zap back ", cave.cell_of(player.global_position.x, player.global_position.z) == start)
+	# Cross room 1 northward: before each band, wait for it to go quiet.
+	await _cell_go(start)
+	var ok := true
+	var row := start.y
+	while row > r0.position.y:
+		var nxt := row - 1
+		if cave.band_state(Vector2i(col, nxt)) != 0 or cave.band_state(Vector2i(col, nxt - 1)) != 0:
+			pad.value = Vector2.ZERO
+			for f in 400:
+				await get_tree().physics_frame
+				var t := fmod(cave.storm_t + float(cave.bands[maxi(cave.band[nxt * cave.W + col], cave.band[(nxt - 1) * cave.W + col]) - 1][1]), Cave.STORM_PERIOD)
+				if cave.band_state(Vector2i(col, nxt)) == 0 and cave.band_state(Vector2i(col, nxt - 1)) == 0 and t < Cave.STORM_PERIOD - 1.0: break
+		pad.value = Vector2(0, -1)
+		var goal := Cave.ORIGIN.z + nxt + 0.5
+		for f in 200:
+			await get_tree().physics_frame
+			if player.global_position.z <= goal: break
+		pad.value = Vector2.ZERO
+		player.global_position.x = Cave.ORIGIN.x + col + 0.5
+		var here := cave.cell_of(player.global_position.x, player.global_position.z)
+		if here.y > nxt:
+			ok = false
+			print("TEST storm stuck at ", here, " want row ", nxt)
+			break
+		row = here.y
+	print("TEST storm room 1 crossed ", ok, " at ", cave.cell_of(player.global_position.x, player.global_position.z))
+
+## Caldera Nest: every boulder pushed into its lava with the pad, each room
+## then crossable; a stray push is undone at the room's way in.
+func _test_magma() -> void:
+	# Reset: shove room 1's boulder sideways, step into the way in.
+	var b0: Vector2i = cave.boulder_start[0][0]
+	await _cell_go(b0 + Vector2i(-1, 0))
+	pad.value = Vector2(1, 0)
+	for f in 60: await get_tree().physics_frame
+	pad.value = Vector2.ZERO
+	var moved := not cave.boulders.has(b0)
+	await _cell_go(Cave.ICE_ROOMS[0][1][0])
+	for f in 5: await get_tree().process_frame
+	print("TEST magma stray push ", moved, " reset ", cave.boulders.has(b0))
+	for n in Cave.ICE_ROOMS.size():
+		var down := n == 2
+		var d := Vector2i(0, 1) if down else Vector2i(0, -1)
+		for b: Vector2i in cave.boulder_start[n]:
+			await _cell_go(b - d)
+			pad.value = Vector2(d)
+			for f in 400:
+				await get_tree().physics_frame
+				if not cave.boulders.has(cave.cell_of(player.global_position.x + d.x * 0.75, player.global_position.z + d.y * 0.75)) and not _boulder_on(b, d): break
+			pad.value = Vector2.ZERO
+		print("TEST magma room ", n, " crossed ", cave.room_crossed(n), " boulders left ", cave.boulders.size())
+
+## Any boulder still on the line from b along d (test helper).
+func _boulder_on(b: Vector2i, d: Vector2i) -> bool:
+	for t in 8:
+		if cave.boulders.has(b + d * t): return true
+	return false
+
 ## Test: the Frozen Spire. Each ice room played with the pad (slides must
 ## stop where the solver says), out the summit exit, flying in blacks you
 ## out, Articuno on the nest in winter, and the blizzard ends once caught.
@@ -1096,7 +1171,7 @@ func _test_spire() -> void:
 	if gen.spire.x < 0:
 		print("TEST spire none")
 		return
-	var sn := gen.cave_kinds.find(Cave.KIND.ICE)
+	var sn := gen.cave_sys.find(1000)
 	print("TEST spire at ", gen.spire, " mouths ", sn, " ", gen.cave_members(sn))
 	_enter_cave(sn)
 	MonActor.cam_yaw = 0.0
@@ -1106,7 +1181,10 @@ func _test_spire() -> void:
 	var calm := func() -> void:
 		if battle.active and not battle.ctx.has("legend"): battle._end(false)
 	get_tree().physics_frame.connect(calm)
-	for n in Cave.ICE_ROOMS.size():
+	print("TEST spire cave kind ", cave.kind, " bands ", cave.bands.size(), " boulders ", cave.boulders.size(), " lava ", cave.lava.size())
+	if cave.kind == Cave.KIND.STORM: await _test_storm()
+	if cave.kind == Cave.KIND.MAGMA: await _test_magma()
+	for n in (Cave.ICE_ROOMS.size() if cave.kind == Cave.KIND.ICE else 0):
 		var route := cave.ice_route(n)
 		var dc: Vector2i = Cave.ICE_ROOMS[n][1][0]
 		player.global_position = Cave.ORIGIN + Vector3(dc.x + 0.5, 0.05, dc.y + 0.5)
@@ -1150,8 +1228,8 @@ func _test_spire() -> void:
 	wild.mons.map(func(m): m.queue_free())
 	wild.mons.clear()
 	if battle.active: battle._end(false)
-	print("TEST spire nest season ", clock.season(), " articuno ", legends.articuno_here(), " weather ", clock.weather)
-	if legends.articuno_here():
+	print("TEST spire nest ", gen.spire_bird, " season ", clock.season(), " here ", legends.bird_here(), " weather ", clock.weather)
+	if legends.bird_here():
 		player.global_position = legends.nest.position + Vector3(0.8, 0.2, 0)
 		for f in 30: await get_tree().process_frame
 		print("TEST spire battle ", battle.active, " ", battle.ctx)
@@ -1305,7 +1383,7 @@ func _shot_run() -> void:
 		# Frozen Spire: "cave" inside at room n (PW3D_ROOM), "nest" on the summit.
 		var sv := OS.get_environment("PW3D_SPIRE")
 		if sv != "" and gen.spire.x >= 0:
-			var sn := gen.cave_kinds.find(Cave.KIND.ICE)
+			var sn := gen.cave_sys.find(1000)
 			if sv == "cave":
 				_enter_cave(sn)
 				var room: Array = Cave.ICE_ROOMS[int(OS.get_environment("PW3D_ROOM")) if OS.get_environment("PW3D_ROOM") != "" else 0]

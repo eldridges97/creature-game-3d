@@ -38,6 +38,7 @@ var mount_four := false
 var cave: Cave               # the cave you're in (main sets it), for ice
 var slide := Vector2i.ZERO   # sliding on ice this way (one cell axis)
 const SLIDE_SPEED := 7.0
+var push_t := 0.0            # leaning on a boulder (Caldera Nest)
 var ripple: MeshInstance3D  # rings on the water round you when afloat
 const FLY_HEIGHT := 5.0
 const RIDER_LIFT := 1.25   # rider sits on the mount's back
@@ -212,6 +213,17 @@ func _physics_process(delta: float) -> void:
 		if cave.is_ice(c):
 			slide = _axis(dir)
 			_snap_cell(c, slide)
+	# Lean on a boulder for a moment to push it a cell.
+	if cave != null and not cave.boulders.is_empty() and dir.length() > 0.5:
+		var ax := _axis(dir)
+		var ahead := cave.cell_of(global_position.x + ax.x * 0.75, global_position.z + ax.y * 0.75)
+		if cave.has_boulder(ahead):
+			push_t += delta
+			if push_t > 0.25:
+				push_t = 0.0
+				cave.push(ahead, ax)
+		else:
+			push_t = 0.0
 	# Safety net: never below the ground (rejoin the surface right here).
 	if gen != null:
 		var ground := gen.height_at(global_position.x, global_position.z)
@@ -354,7 +366,7 @@ func _animate_mount(dir: Vector2, delta: float) -> void:
 func _try_climb(d: Vector2) -> void:
 	var p := global_position
 	# The Frozen Spire's ice won't take a hold.
-	if gen.spire.x >= 0 and Vector2(p.x, p.z).distance_to(gen.spire) < gen.spire_r + 4.0: return
+	if gen.spire.x >= 0 and Vector2(p.x, p.z).distance_to(gen.spire) < gen.spire_reach: return
 	var base := gen.height_at(p.x, p.z)
 	var s := 0.5
 	while s <= 6.0:
