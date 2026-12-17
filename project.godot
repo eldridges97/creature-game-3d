@@ -54,3 +54,7 @@ wetness={
 
 worker_pool/max_threads=8
 worker_pool/low_priority_thread_ratio=0.75
+
+[physics]
+
+3d/physics_engine="Jolt Physics"

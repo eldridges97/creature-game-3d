@@ -62,6 +62,8 @@ func _walkable(x: float, z: float) -> bool:
 	var g: IslandGen = main.gen
 	if x < 1 or z < 1 or x > IslandGen.SIZE - 2 or z > IslandGen.SIZE - 2: return false
 	if g.water_depth(x, z) > 0.2: return false
+	# Nothing wild on a legend's spire (the nest is the bird's alone).
+	if g.spire.x >= 0 and Vector2(x, z).distance_to(g.spire) < g.spire_reach + 4.0: return false
 	return absf(g.height_at(x + 0.5, z) - g.height_at(x - 0.5, z)) < 0.6 and absf(g.height_at(x, z + 0.5) - g.height_at(x, z - 0.5)) < 0.6
 
 ## Deep enough water to swim in (sea, lake or river, never lava).

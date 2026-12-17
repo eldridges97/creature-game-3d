@@ -1040,6 +1040,8 @@ func _test_caves(prefix: String) -> void:
 		cam_yaw = 0.0
 		for f in 20: await get_tree().process_frame
 		_enter_cave(n)
+		for f in 120: await get_tree().process_frame
+		print("TEST cave ", n, " kind ", cave.kind, " fps ", Engine.get_frames_per_second(), " draws ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " prims ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), " frame ms ", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
 		for f in 30: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_cave%d_exit.png" % n)
 		player.global_position += Vector3(0, 0, -6)
@@ -1173,6 +1175,7 @@ func _test_spire() -> void:
 		return
 	var sn := gen.cave_sys.find(1000)
 	print("TEST spire at ", gen.spire, " mouths ", sn, " ", gen.cave_members(sn))
+	if OS.get_environment("PW3D_NOWILD") != "": debug.flags["no_wild"] = true
 	_enter_cave(sn)
 	MonActor.cam_yaw = 0.0
 	cam_yaw = 0.0
@@ -1181,6 +1184,42 @@ func _test_spire() -> void:
 	var calm := func() -> void:
 		if battle.active and not battle.ctx.has("legend"): battle._end(false)
 	get_tree().physics_frame.connect(calm)
+	if OS.get_environment("PW3D_PROF") != "":
+		for rep in 2:
+			var t3 := Time.get_ticks_usec()
+			var w3 := 0
+			for f in 30:
+				var t2 := Time.get_ticks_usec()
+				await get_tree().process_frame
+				w3 = maxi(w3, Time.get_ticks_usec() - t2)
+				if Time.get_ticks_usec() - t2 > 100000: print("PROF long frame ", f, " ms ", (Time.get_ticks_usec() - t2) / 1000.0, " proc ", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, " phys ", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, " nav ", Performance.get_monitor(Performance.TIME_NAVIGATION_PROCESS) * 1000.0)
+			print("PROF entry ", rep, " worst ms ", w3 / 1000.0)
+			_leave_cave(false)
+			for f in 30: await get_tree().process_frame
+			_enter_cave(sn)
+		for i in 12:
+			var t1 := Time.get_ticks_usec()
+			var worst := 0
+			for f in 20:
+				var t2 := Time.get_ticks_usec()
+				await get_tree().process_frame
+				worst = maxi(worst, Time.get_ticks_usec() - t2)
+			print("PROF t ", i, " avg ms ", (Time.get_ticks_usec() - t1) / 20000.0, " worst ms ", worst / 1000.0, " bodies ", Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), " pairs ", Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
+	for f in 120: await get_tree().process_frame
+	print("TEST spire cave fps ", Engine.get_frames_per_second(), " draws ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), " prims ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), " objs ", Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), " frame ms ", Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, " phys ms ", Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
+	if OS.get_environment("PW3D_PROF") != "":
+		for ch in get_children():
+			if not (ch is Node) or ch == player: continue
+			var was: int = ch.process_mode
+			ch.process_mode = Node.PROCESS_MODE_DISABLED
+			for f in 90: await get_tree().process_frame
+			print("PROF off ", ch.name, " ", ch.get_class(), " fps ", Engine.get_frames_per_second())
+			ch.process_mode = was
+		var t0 := Time.get_ticks_usec()
+		for f in 60: await get_tree().process_frame
+		print("PROF base fps ", Engine.get_frames_per_second(), " avg ms ", (Time.get_ticks_usec() - t0) / 60000.0)
+		get_tree().quit()
+		return
 	print("TEST spire cave kind ", cave.kind, " bands ", cave.bands.size(), " boulders ", cave.boulders.size(), " lava ", cave.lava.size())
 	if cave.kind == Cave.KIND.STORM: await _test_storm()
 	if cave.kind == Cave.KIND.MAGMA: await _test_magma()

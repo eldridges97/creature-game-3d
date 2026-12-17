@@ -74,6 +74,8 @@ func _process(delta: float) -> void:
 	if main.player.flying and d < NOFLY_R: _wipeout(b)
 	if nest == null: return
 	nest.visible = bird_here()
+	# Stand in place like a wild one does (bobs and faces the camera).
+	if nest.visible: nest.step_to(nest.position, delta, main.ground_y)
 	if nest.visible and not main.battle.active and cool <= 0.0 and p.distance_to(nest.position) < 1.6:
 		cool = 3.0
 		main.survival.toast("%s let out a piercing cry!" % bird().capitalize())
