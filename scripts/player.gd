@@ -199,6 +199,14 @@ func _physics_process(delta: float) -> void:
 				global_position = Vector3(t.x, y, t.y)
 				velocity = Vector3.ZERO
 				break
+	# Wading into a low bank (the sea bed can step up steeply at the shore):
+	# step up onto it rather than stick at its foot.
+	if gen != null and dir.length() > 0.5 and is_on_wall() and gen.water_depth(global_position.x, global_position.z) > 0.1:
+		var up := global_position + Vector3(dir.x, 0, dir.y).normalized() * 0.6
+		var rise := gen.height_at(up.x, up.z) - gen.height_at(global_position.x, global_position.z)
+		if rise < 1.3 and gen.water_depth(up.x, up.z) <= WADE_MAX:
+			global_position = Vector3(up.x, gen.height_at(up.x, up.z) + 0.05, up.z)
+			velocity = Vector3.ZERO
 	# Rock Climb: walk into a cliff for a moment to climb it.
 	if can_climb and gen != null and dir.length() > 0.5 and is_on_wall() and Vector2(global_position.x - before.x, global_position.z - before.z).dot(dir.normalized()) < speed * delta * 0.3:
 		climb_push += delta

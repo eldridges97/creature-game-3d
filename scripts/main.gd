@@ -1411,6 +1411,15 @@ func _shot_run() -> void:
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_WADETEST") != "":
+		# Walk east from PW3D_AT (a shore step) and report how far you got.
+		var w0 := player.global_position
+		pad.value = _pad_for(Vector2(1, 0))
+		for f in 240: await get_tree().physics_frame
+		pad.value = Vector2.ZERO
+		print("TEST wade from ", w0, " to ", player.global_position, " moved ", snappedf(Vector2(player.global_position.x - w0.x, player.global_position.z - w0.z).length(), 0.1))
+		get_tree().quit()
+		return
 	if OS.get_environment("PW3D_SPIRETEST") != "":
 		await _test_spire()
 		get_tree().quit()
