@@ -922,7 +922,7 @@ func _bodies(open: PackedByteArray, height: PackedFloat32Array) -> StaticBody3D:
 
 func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: RandomNumberGenerator, far_cell: int) -> void:
 	var spots := {}
-	var solid: Array[Vector3] = []
+	var solid: Array = []   # [position, sprite]
 	var lights := 0
 	if kind == KIND.ICE:
 		# Rocks on the ice, exactly on their cells; pale light here and there.
@@ -966,9 +966,21 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		elif r < 0.09: name = "cave_stalagmite1" if rng.randf() < 0.5 else "cave_stalagmite2"
 		elif r < 0.1: name = "cave_spike1"
 		if name == "": continue
+		# Bird caves' passages are narrow: a solid rock there could shut
+		# the way, so only open ground gets one (else loose pebbles).
+		if kind >= KIND.ICE and name != "cave_rocks1" and not name.begins_with("cave_crystal"):
+			var ci := int(p.x)
+			var cj := int(p.z)
+			var around := 0
+			for dj in [-1, 0, 1]:
+				for di in [-1, 0, 1]:
+					var q2: int = (cj + dj) * W + ci + di
+					if q2 >= 0 and q2 < W * H and open[q2] == 1: around += 1
+			if around < 9: name = "cave_rocks1"
 		if not spots.has(name): spots[name] = []
 		spots[name].append(p)
-		if name != "cave_rocks1" and kind < KIND.ICE: solid.append(p)
+		# Solid in every cave (bird caves keep decor out of their rooms).
+		if name != "cave_rocks1": solid.append([p, "cave:" + name])
 	# The Regi pedestal at the far end (top floor only).
 	if depth == 0 and kind < KIND.ICE:
 		pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
@@ -979,12 +991,8 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 	for name in spots:
 		Flora._batch(root, name if name.begins_with("rock_") else "cave:" + name, spots[name], rng)
 	var body := StaticBody3D.new()
-	for p in solid:
-		var cs := CollisionShape3D.new()
-		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.35
-		cyl.height = 2.0
-		cs.shape = cyl
-		cs.position = p + Vector3(0, 1, 0)
+	for sp in solid:
+		var cs := Flora._solid_shape(String(sp[1]))
+		cs.position += sp[0]
 		body.add_child(cs)
 	root.add_child(body)
