@@ -2301,7 +2301,20 @@ func water_depth(x: float, z: float) -> float:
 	var k := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
 	if water_kind[k] == 0: return 0.0
 	if water_kind[k] == 4: return 99.0   # lava
-	return maxf(0.0, water[k] + (tide if water_kind[k] == 1 else 0.0) - heights[k])
+	return maxf(0.0, surface_at(x, z) - height_at(x, z))
+
+## The water's own surface here (sea: the tide; lake or river: its level),
+## or the ground where dry. (Ground + water_depth mixed the fine ground
+## with the coarse depth: at some shores it jumped a metre between steps
+## and the player was stopped as if at a waterfall.)
+func surface_at(x: float, z: float) -> float:
+	var g := height_at(x, z)
+	if x < 0 or z < 0 or x > SIZE - 1 or z > SIZE - 1: return maxf(g, tide)
+	var k := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
+	match int(water_kind[k]):
+		1: return maxf(g, tide + water[k])
+		2, 3: return maxf(g, water[k])
+	return g
 
 ## Ground kind for props: "" none.
 func ground_at(k: int) -> String:

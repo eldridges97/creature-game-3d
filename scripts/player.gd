@@ -161,7 +161,7 @@ func _physics_process(delta: float) -> void:
 			surfing = afloat and can_surf
 			swimming = afloat and not can_surf
 			var g := gen.height_at(global_position.x, global_position.z)
-			global_position.y = g + here - (0.35 if surfing else 0.75) if afloat else g + 0.1
+			global_position.y = gen.surface_at(global_position.x, global_position.z) - (0.35 if surfing else 0.75) if afloat else g + 0.1
 			velocity = Vector3.ZERO
 			_animate(dir, false, delta)
 			_surf_visuals(dir)
@@ -386,7 +386,7 @@ func _try_climb(d: Vector2) -> void:
 
 ## Water surface here (ground where dry).
 func _surface(x: float, z: float) -> float:
-	return gen.height_at(x, z) + gen.water_depth(x, z)
+	return gen.surface_at(x, z)
 
 ## Ground you could stand on (dry or wading depth) within SWIM_REACH.
 func _swim_ok(x: float, z: float) -> bool:
