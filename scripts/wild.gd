@@ -30,7 +30,9 @@ func reset(parent: Node3D) -> void:
 	rng.randomize()
 
 func _process(delta: float) -> void:
-	if root == null or not is_instance_valid(root) or main.battle.active: return
+	# Menus open: everything wild holds still (one walking up started a
+	# battle under the debug menu and locked both).
+	if root == null or not is_instance_valid(root) or main.battle.active or main.menu.is_open or main.debug.is_open: return
 	var p: Vector3 = main.player.global_position
 	tick -= delta
 	if tick <= 0.0:

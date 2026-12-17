@@ -78,6 +78,9 @@ static func front(species: String) -> Texture2D:
 	return t
 
 func start(record: Dictionary, actor: MonActor, context := {}) -> void:
+	# Close any menu first: a battle under one could never be left.
+	if main.menu.is_open: main.menu.toggle()
+	if main.debug.is_open: main.debug.toggle()
 	ctx = context
 	lead = main.party.lead()
 	safari = {}
