@@ -43,14 +43,43 @@ func setup(r: Dictionary) -> void:
 ## Walk cycle as in the old games: stand, step, stand, step mirrored (the
 ## other leg) facing toward or away from you; stand, step from the side.
 ## It runs on distance walked, so feet keep pace with the ground.
+var solid := true              # kept out of trees, rocks, walls and up cliffs
+static var probe_exclude: Array[RID] = []   # the player (set by main)
+static var _probe: SphereShape3D
+
+## Something in the way here: a collider at knee height, or ground rising
+## steeper than a cliff's foot from where it stands.
+func _blocked(at: Vector3, ground: Callable) -> bool:
+	if not is_inside_tree(): return false
+	var gy: float = ground.call(at.x, at.z)
+	var dist := Vector2(at.x - position.x, at.z - position.z).length()
+	if dist > 0.0001 and (gy - position.y) / dist > 1.2: return true
+	if _probe == null:
+		_probe = SphereShape3D.new()
+		_probe.radius = 0.22
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = _probe
+	q.transform = Transform3D(Basis(), Vector3(at.x, gy + 0.55, at.z))
+	q.exclude = probe_exclude
+	return not get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()
+
 func step_to(goal: Vector3, delta: float, ground: Callable) -> bool:
 	var d := Vector2(goal.x - position.x, goal.z - position.z)
 	var moving := d.length() > 0.15
+	var v := Vector2.ZERO
 	if moving:
-		var v := d.normalized() * minf(speed * delta, d.length())
+		v = d.normalized() * minf(speed * delta, d.length())
+		# Blocked: slide along whichever axis is free, else stop (unless it
+		# already stands inside something: then let it walk out).
+		if solid and not swims and _blocked(position + Vector3(v.x, 0, v.y), ground) and not _blocked(position, ground):
+			if absf(v.x) > 0.001 and not _blocked(position + Vector3(v.x, 0, 0), ground): v = Vector2(v.x, 0)
+			elif absf(v.y) > 0.001 and not _blocked(position + Vector3(0, 0, v.y), ground): v = Vector2(0, v.y)
+			else: v = Vector2.ZERO
+			moving = v != Vector2.ZERO
+	if moving:
 		position.x += v.x
 		position.z += v.y
-		face_dir = d
+		face_dir = v
 		anim += v.length()
 	else:
 		anim = 0.0

@@ -59,7 +59,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	rng.seed = seed_value
 	var s := IslandGen.SIZE
 	var spots := {}
-	var solid: Array[Vector3] = []
+	var solid: Array = []   # [position, sprite name]
 	var grass_noise := FastNoiseLite.new()
 	grass_noise.seed = seed_value + 77
 	grass_noise.frequency = 1.0 / 11.0
@@ -136,8 +136,10 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 					# Rows of berry trees, room to walk between.
 					rules = []
 					if i % 4 == 0 and j % 4 == 0:
-						_add(spots, BERRY_TREES[absi(i * 7 + j * 13) % BERRY_TREES.size()], Vector3(i + 0.5, gen.height_at(i + 0.5, j + 0.5), j + 0.5))
-						solid.append(p)
+						var bt: String = BERRY_TREES[absi(i * 7 + j * 13) % BERRY_TREES.size()]
+						var bp := Vector3(i + 0.5, gen.height_at(i + 0.5, j + 0.5), j + 0.5)
+						_add(spots, bt, bp)
+						solid.append([bp, bt])
 						continue
 			var roll := rng.randf()
 			var placed := false
@@ -150,7 +152,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 						_add(spots, FLOWERS[c], p)
 					else:
 						_add(spots, r[0], p)
-					if r[2]: solid.append(p)
+					if r[2]: solid.append([p, String(r[0])])
 					placed = true
 					break
 			if not placed and TALL_GRASS.has(g) and grass_noise.get_noise_2d(i, j) > TALL_GRASS[g]:
@@ -182,7 +184,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			if absf(y - want) > 0.6 or gen.water_depth(q.x, q.y) > 0.0: continue
 			var rp := Vector3(q.x, y, q.y)
 			_add(spots, rock, rp)
-			solid.append(rp)
+			solid.append([rp, rock])
 	var count := 0
 	objects.clear()
 	shapes.clear()
@@ -195,17 +197,35 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 		count += flats[name].size()
 	# Trunks and rocks block the player.
 	var body := StaticBody3D.new()
-	for p in solid:
-		var cs := CollisionShape3D.new()
-		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.35
-		cyl.height = 2.0
-		cs.shape = cyl
-		cs.position = p + Vector3(0, 1.0, 0)
+	for sp in solid:
+		var p: Vector3 = sp[0]
+		var cs := _solid_shape(String(sp[1]))
+		cs.position += p
 		body.add_child(cs)
 		shapes[p] = cs
 	parent.add_child(body)
 	return count
+
+static var _solid_cache := {}
+
+## A collider sized to the sprite: trees block at the trunk only, rocks and
+## bushes about as wide as they're drawn, as tall as they stand.
+static func _solid_shape(name: String) -> CollisionShape3D:
+	if not _solid_cache.has(name):
+		var path := "res://assets/cave/%s.png" % name.trim_prefix("cave:") if name.begins_with("cave:") else "res://assets/flora/%s.png" % name
+		var tex: Texture2D = load(path)
+		var sz := Vector2(1.0, 2.0) if tex == null else Vector2(tex.get_width(), tex.get_height()) * PX
+		var trunk := name.contains("mushroom_giant") or name.contains("tree") or name.contains("palm") or name.contains("bamboo") or name.contains("cactus")
+		var r := clampf(sz.x * (0.1 if trunk else 0.36), 0.18, 0.35 if trunk else 0.95)
+		var hgt := clampf(sz.y * (1.0 if trunk else 0.8), 0.5, 3.0)
+		var cyl := CylinderShape3D.new()
+		cyl.radius = r
+		cyl.height = hgt
+		_solid_cache[name] = cyl
+	var cs := CollisionShape3D.new()
+	cs.shape = _solid_cache[name]
+	cs.position = Vector3(0, (cs.shape as CylinderShape3D).height * 0.5, 0)
+	return cs
 
 static func _by_inland_water(gen: IslandGen, i: int, j: int) -> bool:
 	var s := IslandGen.SIZE
@@ -254,12 +274,8 @@ static func grow_tree(parent: Node3D, p: Vector3, name: String) -> void:
 	var mm := _batch(parent, name, [p], RandomNumberGenerator.new())
 	objects.append([name, p, mm, 0])
 	var body := StaticBody3D.new()
-	var cs := CollisionShape3D.new()
-	var cyl := CylinderShape3D.new()
-	cyl.radius = 0.35
-	cyl.height = 2.0
-	cs.shape = cyl
-	cs.position = p + Vector3(0, 1.0, 0)
+	var cs := _solid_shape(name)
+	cs.position += p
 	body.add_child(cs)
 	parent.add_child(body)
 	shapes[p] = cs

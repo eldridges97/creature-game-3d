@@ -158,6 +158,7 @@ func _ready() -> void:
 	features = Features.new()
 	features.main = self
 	add_child(features)
+	MonActor.probe_exclude = [player.get_rid()]
 	debug = DebugMenu.new()
 	add_child(debug)
 	debug.setup(self)
@@ -1169,6 +1170,52 @@ func _boulder_on(b: Vector2i, d: Vector2i) -> bool:
 ## Test: the Frozen Spire. Each ice room played with the pad (slides must
 ## stop where the solver says), out the summit exit, flying in blacks you
 ## out, Articuno on the nest in winter, and the blizzard ends once caught.
+## Test: a wild Pokémon and the player each walked straight at a tree and a
+## rock; neither may end up inside it.
+func _test_phys() -> void:
+	debug.flags["no_wild"] = true
+	var calm := func() -> void:
+		if battle.active: battle._end(false)
+	get_tree().physics_frame.connect(calm)
+	var done := {}
+	for p: Vector3 in Flora.shapes.keys():
+		var nm := ""
+		for o in Flora.objects:
+			if o[1] == p: nm = o[0]
+		var kind := "tree" if nm.contains("tree") else ("rock" if nm.contains("rock") else "")
+		if kind == "" or done.has(kind) or p.distance_to(player.global_position) > 300.0: continue
+		var r: float = (Flora.shapes[p].shape as CylinderShape3D).radius
+		var flat := true
+		for a in 8:
+			var q := Vector2(p.x, p.z) + Vector2.from_angle(a * TAU / 8) * 2.5
+			if absf(gen.height_at(q.x, q.y) - p.y) > 0.3 or gen.water_depth(q.x, q.y) > 0.0: flat = false
+		if not flat: continue
+		done[kind] = true
+		# A wild one walks from 2.5 m west to 2.5 m east.
+		var m := MonActor.new()
+		wild.root.add_child(m)
+		m.setup(BattleEngine.make_pokemon("rattata", 5))
+		m.position = Vector3(p.x - 2.5, p.y, p.z + 0.05)
+		var closest := 99.0
+		for f in 240:
+			await get_tree().process_frame
+			m.step_to(Vector3(p.x + 2.5, p.y, p.z + 0.05), 1.0 / 60.0, ground_y)
+			closest = minf(closest, Vector2(m.position.x - p.x, m.position.z - p.z).length())
+		print("TEST phys mon vs ", nm, " r ", snappedf(r, 0.01), " closest ", snappedf(closest, 0.01), " ended x ", snappedf(m.position.x - p.x, 0.01))
+		m.queue_free()
+		# The player walks into it from the west.
+		player.global_position = Vector3(p.x - 2.0, p.y + 0.2, p.z + 0.05)
+		cam_yaw = 0.0
+		cam_yaw_to = 0.0
+		pad.value = _pad_for(Vector2(1, 0))
+		var pc := 99.0
+		for f in 120:
+			await get_tree().physics_frame
+			pc = minf(pc, Vector2(player.global_position.x - p.x, player.global_position.z - p.z).length())
+		pad.value = Vector2.ZERO
+		print("TEST phys player vs ", nm, " closest ", snappedf(pc, 0.01), " (r ", snappedf(r + 0.32, 0.01), " apart at touch)")
+		if done.size() == 2: break
+
 func _test_spire() -> void:
 	if gen.spire.x < 0:
 		print("TEST spire none")
@@ -1450,6 +1497,10 @@ func _shot_run() -> void:
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")
+	if OS.get_environment("PW3D_PHYSTEST") != "":
+		await _test_phys()
+		get_tree().quit()
+		return
 	if OS.get_environment("PW3D_WADETEST") != "":
 		# Walk east from PW3D_AT (a shore step) and report how far you got.
 		var w0 := player.global_position

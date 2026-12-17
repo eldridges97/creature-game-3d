@@ -42,11 +42,13 @@ var push_t := 0.0            # leaning on a boulder (Caldera Nest)
 var ripple: MeshInstance3D  # rings on the water round you when afloat
 const FLY_HEIGHT := 5.0
 const RIDER_LIFT := 1.25   # rider sits on the mount's back
+const STEP_MAX := 0.3   # steps this high are walked up (cliffs stay walls)
 const WADE_MAX := 0.6   # deeper water stops you (Surf comes later)
 
 func _ready() -> void:
 	floor_max_angle = deg_to_rad(42.0)
 	floor_snap_length = 0.6
+	floor_constant_speed = true   # same pace up and down slopes
 	var shape := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.32
@@ -199,14 +201,12 @@ func _physics_process(delta: float) -> void:
 				global_position = Vector3(t.x, y, t.y)
 				velocity = Vector3.ZERO
 				break
-	# Wading into a low bank (the sea bed can step up steeply at the shore):
-	# step up onto it rather than stick at its foot.
-	if gen != null and dir.length() > 0.5 and is_on_wall() and gen.water_depth(global_position.x, global_position.z) > 0.1:
-		var up := global_position + Vector3(dir.x, 0, dir.y).normalized() * 0.6
-		var rise := gen.height_at(up.x, up.z) - gen.height_at(global_position.x, global_position.z)
-		if rise < 1.3 and gen.water_depth(up.x, up.z) <= WADE_MAX:
-			global_position = Vector3(up.x, gen.height_at(up.x, up.z) + 0.05, up.z)
-			velocity = Vector3.ZERO
+	# Small steps up (bumps, roots, stones): step onto them rather than
+	# stick. Wading, a shore bank up to 1.3 m (the sea bed can rise that
+	# much in one step). Cliffs stay walls.
+	if dir.length() > 0.5 and is_on_wall() and Vector2(global_position.x - before.x, global_position.z - before.z).dot(dir.normalized()) < speed * delta * 0.5:
+		var wading := gen != null and gen.water_depth(global_position.x, global_position.z) > 0.1
+		_step_up(dir.normalized(), 1.3 if wading else STEP_MAX)
 	# Rock Climb: walk into a cliff for a moment to climb it.
 	if can_climb and gen != null and dir.length() > 0.5 and is_on_wall() and Vector2(global_position.x - before.x, global_position.z - before.z).dot(dir.normalized()) < speed * delta * 0.3:
 		climb_push += delta
@@ -239,6 +239,25 @@ func _physics_process(delta: float) -> void:
 			global_position.y = ground + 0.02
 			velocity.y = 0.0
 	_animate(dir, running, delta)
+
+## Up, across, then down onto the step, all tested against the colliders
+## first; false (and no move) if there's no room or no floor to land on.
+func _step_up(d: Vector2, rise: float) -> bool:
+	var t := global_transform
+	var fwd := Vector3(d.x, 0, d.y) * (0.6 if rise > 0.5 else 0.35)
+	if test_move(t, Vector3(0, rise, 0)): return false
+	var up := t.translated(Vector3(0, rise, 0))
+	if test_move(up, fwd): return false
+	var over := up.translated(fwd)
+	var col := KinematicCollision3D.new()
+	if not test_move(over, Vector3(0, -rise - 0.15, 0), col): return false
+	var land := over.origin + col.get_travel()
+	if land.y - t.origin.y < 0.03: return false
+	if col.get_normal().angle_to(Vector3.UP) > floor_max_angle and rise <= 0.5: return false
+	if gen != null and gen.water_depth(land.x, land.z) > WADE_MAX: return false
+	global_position = land
+	velocity.y = 0.0
+	return true
 
 static func _axis(d: Vector2) -> Vector2i:
 	if absf(d.x) > absf(d.y): return Vector2i(1 if d.x > 0 else -1, 0)
