@@ -28,6 +28,8 @@ var load_bar: ProgressBar
 var load_text: Label
 var build_pending := 0       # frames until the waiting island is built (lets the loading screen draw)
 var title: TitleMenu = null    # main menu, until a world is picked
+var load_splash: Splash
+var wild_calm := 0.0               # no wild battles for a moment after arriving
 var edge_note := 0.0          # cooldown on the world-edge message
 var edge_wait := false       # held at the crossing line until the next island is ready
 var pad: TouchPad
@@ -333,10 +335,18 @@ func _build_loading() -> void:
 	load_bar.add_theme_stylebox_override("background", back)
 	load_bar.add_theme_stylebox_override("fill", fill)
 	box.add_child(load_bar)
+	# The splash scene is the loading screen; its day runs on between loads.
+	bg.visible = false
+	box.visible = false
+	load_splash = Splash.new()
+	load_layer.add_child(load_splash)
 	load_layer.visible = false
 
 func _loading_update() -> void:
 	var on := task_id >= 0 or build_pending > 0 or edge_wait
+	if on and not load_layer.visible:
+		load_splash.progress = 0.0
+		load_splash.shown = 0.0
 	load_layer.visible = on
 	if not on: return
 	var g = job.get("gen") if not job.is_empty() else null
@@ -344,6 +354,7 @@ func _loading_update() -> void:
 	if not job.is_empty() and job.get("built", 0) > 0:
 		frac = 0.85 + 0.15 * float(job.built) / float(maxi(1, job.total))
 	load_bar.value = frac
+	load_splash.progress = frac
 	if title != null and title.splash != null: title.splash.progress = frac
 	load_text.text = "Building island..." if build_pending > 0 else "Generating island..."
 
@@ -574,6 +585,7 @@ func _edge_check() -> void:
 
 func _process(delta: float) -> void:
 	edge_note -= delta
+	wild_calm -= delta
 	if player != null: RenderingServer.global_shader_parameter_set("player_pos", player.global_position)
 	if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
 		WorkerThreadPool.wait_for_task_completion(task_id)
@@ -770,6 +782,7 @@ func _build_world() -> void:
 	player.velocity = Vector3.ZERO
 
 	player.process_mode = Node.PROCESS_MODE_INHERIT
+	wild_calm = 3.0
 	if title != null:
 		player.process_mode = Node.PROCESS_MODE_DISABLED
 		_set_zoom(2.2)

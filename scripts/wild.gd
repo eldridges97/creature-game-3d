@@ -52,7 +52,7 @@ func _process(delta: float) -> void:
 			if (m.swims and _swimmable(t.x, t.z)) or (not m.swims and _walkable(t.x, t.z)): m.target = t
 		elif m.wait > 0.0:
 			m.step_to(m.position, delta, floor_y)
-		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9 and not main.menu.is_open and not main.player.flying and main.title == null:
+		if Vector2(m.position.x - p.x, m.position.z - p.z).length() < 0.9 and not main.menu.is_open and not main.player.flying and main.title == null and main.wild_calm <= 0.0 and main.task_id < 0 and main.build_pending == 0:
 			mons.erase(m)
 			main.battle.start(m.record, m)
 			return

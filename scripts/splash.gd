@@ -45,50 +45,78 @@ func _text(s: String, size: int, col: Color, outline: int) -> Label:
 
 func _process(delta: float) -> void:
 	t += delta
+	phase = fmod(phase + delta / DAY_SECS, 1.0)
 	shown = move_toward(shown, progress, delta * 0.6)
 	step_label.text = STEPS[mini(int(shown * STEPS.size()), STEPS.size() - 1)] + "." .repeat(1 + int(t * 2.0) % 3)
 	queue_redraw()
+
+## Sky colours at night, dawn, day and dusk: [top, horizon, hills].
+const SKY := [
+	[Color(0.03, 0.05, 0.13), Color(0.12, 0.13, 0.27), Color(0.07, 0.08, 0.16)],
+	[Color(0.12, 0.17, 0.36), Color(1.0, 0.6, 0.38), Color(0.22, 0.18, 0.3)],
+	[Color(0.3, 0.55, 0.85), Color(0.75, 0.88, 0.98), Color(0.25, 0.38, 0.42)],
+	[Color(0.16, 0.12, 0.32), Color(1.0, 0.45, 0.3), Color(0.24, 0.14, 0.24)],
+]
+const DAY_SECS := 48.0          # one splash day, night to night
+static var phase := 0.18        # time of day kept between loading screens (0 night, .5 noon)
+
+func _sky(i: int) -> Color:
+	var f := phase * 4.0
+	var a := int(floor(f)) % 4
+	var k := smoothstep(0.0, 1.0, f - floor(f))
+	return (SKY[a][i] as Color).lerp(SKY[(a + 1) % 4][i], k)
 
 func _draw() -> void:
 	var w := size.x
 	var h := size.y
 	var hz := h * 0.62                          # horizon
-	var dawn := clampf(t / 6.0, 0.0, 1.0)       # the sky warms as it loads
-	# Sky: night blue at the top to a warm glow at the horizon.
-	var top := Color(0.04, 0.06, 0.16).lerp(Color(0.1, 0.16, 0.34), dawn)
-	var low := Color(0.45, 0.25, 0.32).lerp(Color(1.0, 0.62, 0.38), dawn)
+	var top := _sky(0)
+	var low := _sky(1)
+	var night := clampf(cos(phase * TAU) * 1.4 + 0.3, 0.0, 1.0)   # 1 at midnight, 0 by day
 	_grad(0.0, hz * 0.55, w, top, top.lerp(low, 0.35))
 	_grad(hz * 0.55, hz + 1.0, w, top.lerp(low, 0.35), low)
-	# Stars, fading as the sun comes up.
+	# Stars, out at night.
 	for s: Vector3 in stars:
 		var tw: float = 0.5 + 0.5 * sin(t * 2.0 + s.z)
-		var al: float = (1.0 - dawn * 0.8) * (0.35 + 0.65 * tw) * (1.0 - s.y * 1.4)
+		var al: float = night * (0.35 + 0.65 * tw) * (1.0 - s.y * 1.4)
 		if al > 0.02: draw_circle(Vector2(s.x * w, s.y * hz), 1.6 + tw, Color(1, 1, 0.95, al))
-	# Sun rising behind the island, with a soft glow.
-	var sun := Vector2(w * 0.62, hz + 40.0 - dawn * 150.0)
-	for g in 8:
-		draw_circle(sun, 70.0 + g * 26.0, Color(1.0, 0.75, 0.45, 0.05))
-	draw_circle(sun, 62.0, Color(1.0, 0.88, 0.6))
-	# Far island: a volcano-backed ridge, then the near island with a palm.
+	# Sun by day and moon by night, each on an arc over the sea.
+	var lights := []
+	for body in 2:
+		var p := fposmod(phase - 0.2 - body * 0.5, 1.0) / 0.6   # 0..1 while up
+		if p > 1.0: continue
+		var c := Vector2(lerpf(w * 0.9, w * 0.1, p), hz + 30.0 - sin(p * PI) * hz * 0.72)
+		lights.append([c, body])
+		if body == 0:
+			for g in 8: draw_circle(c, 70.0 + g * 26.0, Color(1.0, 0.78, 0.5, 0.05))
+			draw_circle(c, 62.0, Color(1.0, 0.9, 0.62))
+		else:
+			for g in 5: draw_circle(c, 46.0 + g * 20.0, Color(0.75, 0.82, 1.0, 0.04))
+			_crescent(c, 40.0, Vector2(14, -8), 34.0, Color(0.92, 0.94, 1.0))
+	# Far island with its volcano, the near island with palms.
 	draw_colored_polygon(_hills(w, hz, [[0.08, 0.0], [0.2, 0.07], [0.3, 0.05], [0.4, 0.12], [0.47, 0.24], [0.5, 0.25],
-		[0.53, 0.23], [0.62, 0.1], [0.72, 0.13], [0.82, 0.04], [0.92, 0.0]], h), Color(0.12, 0.13, 0.24).lerp(Color(0.24, 0.2, 0.32), dawn))
-	draw_colored_polygon(_hills(w, hz, [[0.0, 0.0], [0.0, 0.05], [0.1, 0.1], [0.2, 0.08], [0.28, 0.02], [0.36, 0.0]], h), Color(0.06, 0.09, 0.14))
-	_palm(Vector2(w * 0.15, hz - h * 0.085), h, 1.0, 0.0)
-	_palm(Vector2(w * 0.09, hz - h * 0.07), h, 0.7, 1.7)
-	# A few birds drifting across.
+		[0.53, 0.23], [0.62, 0.1], [0.72, 0.13], [0.82, 0.04], [0.92, 0.0]], h), _sky(2))
+	var near := _sky(2).darkened(0.55)
+	draw_colored_polygon(_hills(w, hz, [[0.0, 0.0], [0.0, 0.05], [0.1, 0.1], [0.2, 0.08], [0.28, 0.02], [0.36, 0.0]], h), near)
+	_palm(Vector2(w * 0.15, hz - h * 0.085), h, 1.0, 0.0, near)
+	_palm(Vector2(w * 0.09, hz - h * 0.07), h, 0.7, 1.7, near)
+	# A few birds drifting across, by day.
 	for b in 3:
 		var bx := fmod(t * (22.0 + b * 7.0) + b * 260.0, w + 200.0) - 100.0
 		var by := hz * (0.45 + b * 0.07) + sin(t * 0.8 + b) * 10.0
 		var flap := sin(t * 6.0 + b * 2.0) * 5.0
-		draw_polyline(PackedVector2Array([Vector2(bx - 12, by - flap), Vector2(bx, by + 3), Vector2(bx + 12, by - flap)]), Color(0.08, 0.08, 0.15, 0.8), 2.5, true)
-	# Sea: deep at the bottom, the sun's path on it, rolling wave lines.
-	var sea_top := Color(0.2, 0.24, 0.42).lerp(Color(0.38, 0.4, 0.58), dawn)
-	var sea_low := Color(0.03, 0.06, 0.14)
-	_grad(hz, h, w, sea_top, sea_low)
-	for i in 14:
-		var y := hz + 8.0 + i * i * 1.6
-		var half := (16.0 + i * 9.0) * (0.7 + 0.3 * sin(t * 3.0 + i))
-		draw_rect(Rect2(sun.x - half, y, half * 2.0, 3.0 + i * 0.3), Color(1.0, 0.8, 0.55, 0.5 - i * 0.03))
+		draw_polyline(PackedVector2Array([Vector2(bx - 12, by - flap), Vector2(bx, by + 3), Vector2(bx + 12, by - flap)]), Color(0.08, 0.08, 0.15, 0.8 * (1.0 - night)), 2.5, true)
+	# Sea: lit from the sky, the sun's or moon's path on it, rolling waves.
+	_grad(hz, h, w, low.lerp(top, 0.45).darkened(0.15), top.darkened(0.6))
+	for l in lights:
+		var c: Vector2 = l[0]
+		var col := Color(1.0, 0.8, 0.55) if l[1] == 0 else Color(0.85, 0.9, 1.0)
+		var strength := clampf((hz + 30.0 - c.y) / 120.0, 0.0, 1.0)
+		for i in 14:
+			var y := hz + 8.0 + i * i * 1.6
+			var half := (16.0 + i * 9.0) * (0.7 + 0.3 * sin(t * 3.0 + i))
+			col.a = (0.5 - i * 0.03) * strength
+			draw_rect(Rect2(c.x - half, y, half * 2.0, 3.0 + i * 0.3), col)
 	for row in 7:
 		var y0 := hz + 14.0 + row * row * 7.0
 		var pts := PackedVector2Array()
@@ -97,12 +125,25 @@ func _draw() -> void:
 		while x <= w + 20.0:
 			pts.append(Vector2(x, y0 + sin(x / (40.0 + row * 14.0) + t * (1.2 + row * 0.15) + row) * amp))
 			x += 16.0
-		draw_polyline(pts, Color(0.75, 0.85, 1.0, 0.1 + row * 0.03), 1.5 + row * 0.3, true)
+		draw_polyline(pts, Color(0.8, 0.88, 1.0, 0.1 + row * 0.03), 1.5 + row * 0.3, true)
 	# Progress: a thin bar near the bottom.
 	var bw := w * 0.36
 	var r := Rect2(w * 0.5 - bw * 0.5, h * 0.93, bw, 6.0)
 	draw_rect(r, Color(1, 1, 1, 0.14))
 	draw_rect(Rect2(r.position, Vector2(bw * shown, 6.0)), Color(1.0, 0.85, 0.55, 0.9))
+
+## A crescent: the disc at c minus the disc at c + off, as one polygon.
+func _crescent(c: Vector2, r: float, off: Vector2, ri: float, col: Color) -> void:
+	var ci := c + off
+	var a0 := (-off).angle()
+	var pts := PackedVector2Array()
+	for k in range(-60, 61):
+		var p := c + Vector2.from_angle(a0 + k * PI / 60.0) * r
+		if p.distance_to(ci) >= ri: pts.append(p)
+	for k in range(60, -61, -1):
+		var p := ci + Vector2.from_angle(a0 + k * PI / 60.0) * ri
+		if p.distance_to(c) <= r: pts.append(p)
+	if pts.size() >= 3: draw_colored_polygon(pts, col)
 
 ## A hill outline along the horizon: points are [x, height] as screen fractions.
 func _hills(w: float, hz: float, pts: Array, h: float) -> PackedVector2Array:
@@ -119,8 +160,7 @@ func _grad(y0: float, y1: float, w: float, a: Color, b: Color) -> void:
 
 ## A palm in silhouette: a leaning, tapering trunk and drooping leaf
 ## fronds with notched edges, swaying a little.
-func _palm(base: Vector2, h: float, sc: float, ph: float) -> void:
-	var col := Color(0.05, 0.08, 0.12)
+func _palm(base: Vector2, h: float, sc: float, ph: float, col: Color) -> void:
 	var tall := h * 0.2 * sc
 	var top := base + Vector2(tall * 0.25, -tall)
 	var sway := sin(t * 1.1 + ph) * tall * 0.02
