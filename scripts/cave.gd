@@ -394,9 +394,9 @@ func _boulder(c: Vector2i) -> Node3D:
 	root.add_child(node)
 	return node
 
-## Cave decor in 3D (true), or false to leave it a sprite (ladders, the
-## pedestal). Three takes of each, picked by place; ice caves swap in ice,
-## sea caves moss.
+## Cave decor in 3D (true), or false to leave it a sprite (the pedestal).
+## Three takes of each, picked by place; ice caves swap in ice, sea caves
+## moss.
 func _props3d(name: String, list: Array, rng: RandomNumberGenerator) -> bool:
 	var by: Dictionary = {}   # [mesh, material] -> transforms
 	var add := func(mesh: Mesh, m: Material, x: Transform3D):
@@ -426,6 +426,8 @@ func _props3d(name: String, list: Array, rng: RandomNumberGenerator) -> bool:
 		elif name == "cave_spike1":
 			if icy: add.call(Props3D.ice_spire(1), Props3D.named_mat("ice"), x)
 			else: add.call(Props3D.spike(v), Props3D.spec_mat("spike", Props3D.sprite_spec("res://assets/cave/cave_spike1.png", 1)), x)
+		elif name == "cave_ladder1":
+			add.call(Landmarks3D.mesh("cave_ladder1"), null, Transform3D(Basis(), p))
 		elif name.begins_with("cave_crystal"):
 			var col: Color = Props3D.GEMS.get(name.trim_prefix("cave_crystal_"), Color(0.8, 0.5, 1))
 			var parts: Array = Props3D.crystal(v)

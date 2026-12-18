@@ -51,6 +51,17 @@ func _body(at: Vector3, size: Vector3) -> void:
 	root.add_child(body)
 
 func _sprite(name: String, at: Vector3, solid := false) -> void:
+	# 3D model where there is one (all of them now); the sprite otherwise.
+	var m3 := Landmarks3D.mesh(name, rng.randi() % 2)
+	if m3 != null:
+		var mi3 := MeshInstance3D.new()
+		mi3.mesh = m3
+		mi3.position = at
+		# Turned a little, never side-on to the room it stands in.
+		mi3.rotation.y = rng.randf_range(-0.25, 0.25) if name.begins_with("ruins1_pillar") else 0.0
+		root.add_child(mi3)
+		if solid: _body(at + Vector3(0, 0.6, 0), Vector3(0.9, 1.2, 0.9))
+		return
 	var t: Texture2D = load(L + name + ".png")
 	var quad := QuadMesh.new()
 	quad.size = Vector2(t.get_width(), t.get_height()) * Flora.PX

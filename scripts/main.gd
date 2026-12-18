@@ -1482,6 +1482,18 @@ func _shot_run() -> void:
 				player.global_position = Vector3(nn.x, gen.height_at(nn.x, nn.y) + 0.2, nn.y)
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()
+		# At a landmark: PW3D_SITE = mansion (outside), hall (inside) or ruins.
+		var site := OS.get_environment("PW3D_SITE")
+		if site != "":
+			print("SITES ", gen.sites)
+			if site == "mansion" and gen.sites.has("mansion"):
+				player.global_position = Vector3(gen.sites.mansion.x + 0.5, gen.height_at(gen.sites.mansion.x, gen.sites.mansion.y) + 0.3, gen.sites.mansion.y + 9.0)
+			elif site == "hall" and landmarks.statue != Vector3.INF:
+				player.global_position = landmarks.statue + Vector3(0, 0.3, 2.5)
+			elif site == "ruins" and landmarks.portal != Vector3.INF:
+				player.global_position = landmarks.portal + Vector3(0, 0.3, 1.5)
+			cam_focus = player.global_position
+			camera.global_position = cam_focus + cam_off()
 		# Inside cave n, a few steps in, for prop checks.
 		if OS.get_environment("PW3D_INCAVE") != "":
 			_enter_cave(int(OS.get_environment("PW3D_INCAVE")) % gen.caves.size())

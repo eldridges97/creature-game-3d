@@ -1,0 +1,223 @@
+class_name Landmarks3D
+## 3D models for the landmarks' old sprites (ruins pillars and statue, the
+## mansion's statue and shelves) and the cave ladder. Same sizes as the
+## sprites (16 px = 1.5 m), flat-faceted like the rocks, outlined.
+
+static var _meshes := {}
+
+static func _st() -> SurfaceTool:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	return st
+
+static func _mat(key: String, sp: Array, snow := true) -> ShaderMaterial:
+	var m := Props3D.spec_mat("lm:" + key, sp)
+	m.set_shader_parameter("winter_snow", snow)
+	return m
+
+static func sand() -> ShaderMaterial:
+	return _mat("sand", [Color(0.46, 0.34, 0.12), Color(0.68, 0.53, 0.2), Color(0.83, 0.68, 0.29), Color(0.94, 0.83, 0.47), 1, Color(0.34, 0.24, 0.08), Props3D.MOSS, 0.78])
+static func grey(snow := true) -> ShaderMaterial:
+	return _mat("grey%s" % snow, [Color(0.36, 0.38, 0.38), Color(0.55, 0.57, 0.56), Color(0.7, 0.72, 0.7), Color(0.84, 0.86, 0.84), 3, Color(0.25, 0.26, 0.26)], snow)
+static func pink() -> ShaderMaterial:
+	return _mat("pink", [Color(0.56, 0.3, 0.4), Color(0.76, 0.46, 0.56), Color(0.88, 0.62, 0.7), Color(0.96, 0.8, 0.85), 3, Color(0.45, 0.22, 0.3)], false)
+static func dark() -> ShaderMaterial:
+	return _mat("dark", [Color(0.08, 0.08, 0.1), Color(0.14, 0.14, 0.17), Color(0.22, 0.22, 0.26), Color(0.32, 0.32, 0.36), 0, Color(0.05, 0.05, 0.06)], false)
+static func cabinet() -> ShaderMaterial:
+	return _mat("cabinet", [Color(0.16, 0.16, 0.18), Color(0.26, 0.26, 0.28), Color(0.36, 0.36, 0.38), Color(0.46, 0.46, 0.48), 0, Color(0.1, 0.1, 0.12)], false)
+static func top_wood() -> ShaderMaterial:
+	return _mat("topwood", [Color(0.3, 0.18, 0.08), Color(0.46, 0.3, 0.14), Color(0.58, 0.4, 0.2), Color(0.68, 0.5, 0.28), 0, Color(0.2, 0.12, 0.05)], false)
+static func ladder_wood() -> ShaderMaterial:
+	return _mat("ladder", [Color(0.42, 0.32, 0.18), Color(0.62, 0.5, 0.3), Color(0.76, 0.64, 0.42), Color(0.86, 0.76, 0.56), 0, Color(0.3, 0.22, 0.12)], false)
+static func book(c: Color) -> ShaderMaterial:
+	return _mat("book" + c.to_html(), [c * 0.55, c * 0.8, c, c.lerp(Color.WHITE, 0.3), 0, c * 0.4], false)
+
+## A box (centre, size), turned by `b`, faces jittered by `jit`.
+static func _box(st: SurfaceTool, c: Vector3, size: Vector3, b := Basis(), rng: RandomNumberGenerator = null, jit := 0.0) -> void:
+	var h := size * 0.5
+	var p: Array = []
+	for k in 8:
+		var v := Vector3(h.x if k & 1 else -h.x, h.y if k & 2 else -h.y, h.z if k & 4 else -h.z)
+		if rng != null and jit > 0.0: v += Vector3(rng.randf_range(-jit, jit), rng.randf_range(-jit, jit) * 0.5, rng.randf_range(-jit, jit))
+		p.append(c + b * v)
+	for f in [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]:
+		Props3D._face(st, p[f[0]], p[f[1]], p[f[2]], c, Transform3D.IDENTITY)
+		Props3D._face(st, p[f[0]], p[f[2]], p[f[3]], c, Transform3D.IDENTITY)
+
+## An n-sided drum from y0 to y1, radius r0 -> r1; the top ring's heights
+## jagged by `jag` (broken columns). Fluted: every other corner pulled in.
+static func _drum(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, y0: float, y1: float, r0: float, r1: float, n := 12, flute := 0.0, jag := 0.0) -> void:
+	var lo: Array = []
+	var hi: Array = []
+	for k in n:
+		var a := TAU * k / n
+		var f := 1.0 - (flute if k % 2 == 1 else 0.0)
+		var d := Vector3(cos(a), 0, sin(a)) * f
+		lo.append(at + d * r0 + Vector3(0, y0, 0))
+		hi.append(at + d * r1 + Vector3(0, y1 - (rng.randf_range(0.0, jag) if jag > 0.0 else 0.0), 0))
+	var mid := at + Vector3(0, (y0 + y1) * 0.5, 0)
+	var top := at + Vector3(0, y1 - jag * 0.5, 0)
+	for k in n:
+		var k2 := (k + 1) % n
+		Props3D._face(st, lo[k], lo[k2], hi[k2], mid, Transform3D.IDENTITY)
+		Props3D._face(st, lo[k], hi[k2], hi[k], mid, Transform3D.IDENTITY)
+		Props3D._face(st, hi[k], hi[k2], top, mid - Vector3(0, 9, 0), Transform3D.IDENTITY)
+		Props3D._face(st, lo[k], lo[k2], at + Vector3(0, y0, 0), mid + Vector3(0, 9, 0), Transform3D.IDENTITY)
+
+static func _ball(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, r: float, sq := Vector3.ONE) -> void:
+	# _rock_st takes a width and sits on y = 0 about half as tall: stretch
+	# it round and centre it on `at`.
+	Props3D._rock_st(st, rng, r * 2.0, "boulder", Transform3D(Basis.from_scale(sq * Vector3(1, 2, 1)), at - Vector3(0, r * sq.y, 0)))
+
+static func _rng(key: String) -> RandomNumberGenerator:
+	var r := RandomNumberGenerator.new()
+	r.seed = hash(key)
+	return r
+
+## Mesh for an old sprite name, or null.
+static func mesh(name: String, v := 0) -> ArrayMesh:
+	var key := "%s:%d" % [name, v]
+	if _meshes.has(key): return _meshes[key]
+	var m: ArrayMesh = null
+	match name:
+		"ruins1_pillar1": m = _pillar(v, false)
+		"ruins1_pillar1_broken": m = _pillar(v, true)
+		"ruins_statue1": m = _ruins_statue()
+		"pkmnmansion_statue1": m = _mansion_statue()
+		"pkmnmansion_shelf1": m = _shelf(v)
+		"cave_ladder1": m = _ladder()
+	_meshes[key] = m
+	return m
+
+## Sandstone column: plinth, fluted shaft in drums, capital. Broken: a
+## jagged stump and a fallen drum at its foot.
+static func _pillar(v: int, broken: bool) -> ArrayMesh:
+	var r := _rng("pillar%d%s" % [v, broken])
+	var s := _st()
+	_box(s, Vector3(0, 0.15, 0), Vector3(1.25, 0.3, 1.25), Basis(), r, 0.03)
+	_box(s, Vector3(0, 0.38, 0), Vector3(1.05, 0.16, 1.05), Basis(), r, 0.02)
+	var top := 2.55 if not broken else r.randf_range(1.1, 1.6)
+	var y := 0.46
+	var drums := 4 if not broken else 2
+	for k in drums:
+		var y1 := minf(y + (top - 0.46) / drums, top)
+		_drum(s, r, Vector3.ZERO, y, y1 - 0.02, 0.4 - k * 0.01, 0.39 - k * 0.01, 16, 0.05, 0.35 if broken and k == drums - 1 else 0.0)
+		y = y1
+	if not broken:
+		_box(s, Vector3(0, top + 0.1, 0), Vector3(0.95, 0.2, 0.95), Basis(), r, 0.02)
+		_box(s, Vector3(0, top + 0.32, 0), Vector3(1.2, 0.24, 1.2), Basis(), r, 0.03)
+	else:
+		# The fallen piece, on its side, and a few chips.
+		var a := r.randf() * TAU
+		var dir := Vector3(cos(a), 0, sin(a))
+		var b := Basis(dir.cross(Vector3.UP).normalized(), PI * 0.5)
+		var st2 := _st()
+		_drum(st2, r, Vector3.ZERO, -0.3, 0.3, 0.38, 0.38, 16, 0.05, 0.0)
+		var arr := st2.commit_to_arrays()
+		var xf := Transform3D(b, dir * 1.1 + Vector3(0, 0.36, 0))
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		for k in verts.size():
+			s.set_normal(xf.basis * norms[k])
+			s.add_vertex(xf * verts[k])
+		for k in 3: _ball(s, r, dir.rotated(Vector3.UP, r.randf_range(-1.2, 1.2)) * r.randf_range(0.7, 1.3), r.randf_range(0.1, 0.18), Vector3(1, 0.6, 1))
+	return Props3D._wood_mesh([[s, sand()]])
+
+## The ruins' statue: a plinth and post holding a great stone eye (an
+## Unown's), its pupil dark.
+static func _ruins_statue() -> ArrayMesh:
+	var r := _rng("rstatue")
+	var s := _st()
+	var e := _st()
+	_box(s, Vector3(0, 0.2, 0), Vector3(1.3, 0.4, 1.0), Basis(), r, 0.03)
+	_box(s, Vector3(0, 0.55, 0), Vector3(1.0, 0.3, 0.8), Basis(), r, 0.02)
+	_box(s, Vector3(0, 1.05, 0), Vector3(0.36, 0.7, 0.36), Basis(), r, 0.02)
+	# The eye: a thick ring standing up, facing south (+Z).
+	var c := Vector3(0, 2.05, 0)
+	var n := 14
+	for k in n:
+		var a0 := TAU * k / n
+		var a1 := TAU * (k + 1) / n
+		var o0 := Vector3(cos(a0), sin(a0), 0)
+		var o1 := Vector3(cos(a1), sin(a1), 0)
+		for z in [-0.2, 0.2]:
+			Props3D._face(s, c + o0 * 0.42 + Vector3(0, 0, z), c + o1 * 0.42 + Vector3(0, 0, z), c + o1 * 0.72 + Vector3(0, 0, z), c + Vector3(0, 0, -z * 9), Transform3D.IDENTITY)
+			Props3D._face(s, c + o0 * 0.42 + Vector3(0, 0, z), c + o1 * 0.72 + Vector3(0, 0, z), c + o0 * 0.72 + Vector3(0, 0, z), c + Vector3(0, 0, -z * 9), Transform3D.IDENTITY)
+		var p0 := [c + o0 * 0.72 + Vector3(0, 0, -0.2), c + o1 * 0.72 + Vector3(0, 0, -0.2), c + o1 * 0.72 + Vector3(0, 0, 0.2), c + o0 * 0.72 + Vector3(0, 0, 0.2)]
+		Props3D._face(s, p0[0], p0[1], p0[2], c, Transform3D.IDENTITY)
+		Props3D._face(s, p0[0], p0[2], p0[3], c, Transform3D.IDENTITY)
+		var q0 := [c + o0 * 0.42 + Vector3(0, 0, -0.2), c + o1 * 0.42 + Vector3(0, 0, -0.2), c + o1 * 0.42 + Vector3(0, 0, 0.2), c + o0 * 0.42 + Vector3(0, 0, 0.2)]
+		Props3D._face(e, q0[0], q0[1], q0[2], c + o0 * 2.0, Transform3D.IDENTITY)
+		Props3D._face(e, q0[0], q0[2], q0[3], c + o0 * 2.0, Transform3D.IDENTITY)
+	# Pupil: a dark disc set in the ring, both sides.
+	for k in n:
+		var a0 := TAU * k / n
+		var a1 := TAU * (k + 1) / n
+		for z in [-0.08, 0.08]:
+			Props3D._face(e, c + Vector3(0, 0, z), c + Vector3(cos(a0), sin(a0), 0) * 0.42 + Vector3(0, 0, z), c + Vector3(cos(a1), sin(a1), 0) * 0.42 + Vector3(0, 0, z), c - Vector3(0, 0, z * 9), Transform3D.IDENTITY)
+	_ball(e, r, c + Vector3(0, 0, 0.12), 0.18, Vector3(1, 1.3, 0.5))
+	# A little stone point on top, like the sprite's crest.
+	_drum(s, r, c + Vector3(0, 0.66, 0), 0.0, 0.3, 0.14, 0.02, 6)
+	return Props3D._wood_mesh([[s, grey()], [e, dark()]])
+
+## The mansion's statue: a small grey stone creature (round body, big head,
+## ears, curling tail) sitting on a pink plinth.
+static func _mansion_statue() -> ArrayMesh:
+	var r := _rng("mstatue")
+	var b := _st()
+	var g := _st()
+	_box(b, Vector3(0, 0.3, 0), Vector3(1.2, 0.6, 1.0), Basis(), r, 0.02)
+	_box(b, Vector3(0, 0.68, 0), Vector3(1.0, 0.16, 0.85), Basis(), r, 0.02)
+	_ball(g, r, Vector3(0, 1.08, 0), 0.34, Vector3(1.0, 1.15, 0.9))       # body
+	_ball(g, r, Vector3(0, 1.62, 0.06), 0.36, Vector3(1.1, 1.0, 1.0))     # head
+	for sx in [-1.0, 1.0]:
+		_drum(g, r, Vector3(sx * 0.26, 1.82, 0.04), 0.0, 0.32, 0.12, 0.01, 6)   # ears
+		_ball(g, r, Vector3(sx * 0.2, 0.86, 0.2), 0.11, Vector3(1.1, 0.8, 1.4))  # feet
+		_ball(g, r, Vector3(sx * 0.28, 1.2, 0.18), 0.09, Vector3(0.8, 1.4, 0.8)) # arms
+	# Tail: a curl of small beads up the back.
+	for k in 7:
+		var t := float(k) / 6.0
+		_ball(g, r, Vector3(0.3 * sin(t * 2.4), 0.82 + t * 1.0, -0.32 - 0.25 * sin(t * PI)), 0.07 - t * 0.02)
+	return Props3D._wood_mesh([[b, pink()], [g, grey(false)]])
+
+## The mansion's shelves: a dark cabinet with a wood top, two shelves of
+## books and a pair of drawer knobs below.
+static func _shelf(v: int) -> ArrayMesh:
+	var r := _rng("shelf%d" % v)
+	var c := _st()
+	var t := _st()
+	var w := 1.3
+	var d := 0.5
+	var h := 2.2
+	_box(c, Vector3(0, h * 0.5, -d * 0.5 + 0.04), Vector3(w, h, 0.08))           # back
+	for sx in [-1.0, 1.0]: _box(c, Vector3(sx * (w * 0.5 - 0.04), h * 0.5, 0), Vector3(0.08, h, d))
+	_box(c, Vector3(0, 0.35, 0), Vector3(w, 0.7, d))                              # drawer block
+	for y in [1.15, 1.7]: _box(c, Vector3(0, y - 0.03, 0), Vector3(w, 0.06, d))  # shelves
+	_box(t, Vector3(0, h + 0.05, 0.02), Vector3(w + 0.1, 0.1, d + 0.1))
+	for sx in [-0.25, 0.25]: _box(t, Vector3(sx, 0.42, d * 0.5 + 0.03), Vector3(0.12, 0.08, 0.06))
+	var cols := [Color(0.7, 0.18, 0.16), Color(0.2, 0.36, 0.66), Color(0.26, 0.5, 0.26), Color(0.74, 0.6, 0.24), Color(0.46, 0.26, 0.5)]
+	var books: Array = []
+	for c2 in cols: books.append(_st())
+	for y in [0.7, 1.15]:
+		var x := -w * 0.5 + 0.1
+		while x < w * 0.5 - 0.14:
+			var bw := r.randf_range(0.07, 0.12)
+			var bh := r.randf_range(0.32, 0.44)
+			var lean := 0.0 if r.randf() < 0.85 else 0.25
+			_box(books[r.randi() % cols.size()], Vector3(x + bw * 0.5, y + bh * 0.5, 0.02), Vector3(bw, bh, d * 0.7), Basis(Vector3.BACK, lean))
+			x += bw + 0.01 + (0.08 if r.randf() < 0.1 else 0.0)
+	var parts := [[c, cabinet()], [t, top_wood()]]
+	for k in cols.size(): parts.append([books[k], book(cols[k])])
+	return Props3D._wood_mesh(parts)
+
+## A wooden ladder, 3 m, two rails and eight rungs, leaning back a little.
+static func _ladder() -> ArrayMesh:
+	var r := _rng("ladder")
+	var s := _st()
+	var lean := Basis(Vector3.RIGHT, -0.12)
+	for sx in [-0.3, 0.3]:
+		_box(s, lean * Vector3(sx, 1.5, 0), Vector3(0.09, 3.0, 0.09), lean, r, 0.01)
+	for k in 8:
+		var y := 0.3 + k * 0.36
+		_box(s, lean * Vector3(0, y, 0), Vector3(0.62, 0.06, 0.07), lean, r, 0.008)
+	return Props3D._wood_mesh([[s, ladder_wood()]])
