@@ -195,7 +195,7 @@ func _show_mon(which: String, species: String) -> void:
 	var a = anims.get(sp, {}).get(side)
 	var path := "res://assets/mon/%s/%s_anim.png" % [sp, side]
 	if a != null and ResourceLoader.exists(path):
-		scene.set_mon(which, load(path), Vector2i(int(a[0]), int(a[1])), int(a[2]), float(a[3]))
+		scene.set_mon(which, load(path), Vector2i(int(a[0]), int(a[1])), int(a[2]), float(a[3]) * 1.5)
 	else:
 		scene.set_mon(which, front(species) if which == "enemy" else PokemonData.texture(species, "back"))
 
