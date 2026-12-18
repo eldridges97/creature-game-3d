@@ -5,7 +5,7 @@ extends RefCounted
 
 const PATH := "user://options3d.cfg"
 const DEFAULTS := {"sound": 100, "music": 100, "cries": 100, "minimap": true, "fps_counter": false, "auto_run": false, "fullscreen": true,
-	"map_waypoint": true, "weather_events": true, "shiny_sparkles": true, "game_speed": 1.0, "zoom": 1.0}
+	"map_waypoint": true, "weather_events": true, "shiny_sparkles": true, "game_speed": 1.0, "zoom": 1.0, "battle_intro": false}
 const GAME_SPEEDS := [1.0, 1.5, 2.0, 3.0, 4.0]
 static var values := {}
 

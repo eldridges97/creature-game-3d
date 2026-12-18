@@ -1451,6 +1451,13 @@ static func _field_type_modifier(move_type: String, field: Dictionary) -> float:
     match String(field.get("terrain", "")):
         "GRASSY":
             if move_type == "GRASS": modifier *= 1.2
+        # Creature Game: the other terrains set by moves and Surge abilities.
+        "ELECTRIC":
+            if move_type == "ELECTRIC": modifier *= 1.3
+        "PSYCHIC":
+            if move_type == "PSYCHIC": modifier *= 1.3
+        "MISTY":
+            if move_type == "DRAGON": modifier *= 0.5
         "AQUATIC":
             if move_type in ["WATER", "ELECTRIC"]: modifier *= 1.2
         "SANDY":

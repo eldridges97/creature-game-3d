@@ -324,6 +324,7 @@ func _options() -> void:
 	toggle.call("map_waypoint", "Map markers")
 	toggle.call("weather_events", "Weather")
 	toggle.call("shiny_sparkles", "Shiny sparkles")
+	toggle.call("battle_intro", "Battle intro")
 	var speed: float = Options.get_value("game_speed")
 	_row(b, "Game speed: x%s" % speed, [["Change", func():
 		var i := Options.GAME_SPEEDS.find(speed)

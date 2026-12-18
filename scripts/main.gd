@@ -1592,9 +1592,29 @@ func _shot_run() -> void:
 		if OS.get_environment("PW3D_BATTLE") != "":
 			if OS.get_environment("PW3D_TIME") != "": clock.time = float(OS.get_environment("PW3D_TIME"))
 			if OS.get_environment("PW3D_WEATHER") != "": clock.weather = OS.get_environment("PW3D_WEATHER")
+			if OS.get_environment("PW3D_INTRO") != "": Options.values["battle_intro"] = true
 			battle.start(BattleEngine.make_pokemon(OS.get_environment("PW3D_BATTLE"), 20), null)
 			battle.visible = true
 			for f in 150: await get_tree().process_frame
+			if OS.get_environment("PW3D_INTRO") != "": await get_tree().create_timer(float(OS.get_environment("PW3D_INTRO"))).timeout
+			var bm := OS.get_environment("PW3D_BMENU")
+			if bm != "":
+				for it in ["POKE BALL", "GREAT BALL", "ULTRA BALL", "QUICK BALL", "POTION", "SUPER POTION", "FULL HEAL", "REVIVE"]: survival.bag[it] = 3
+				if party.team.size() < 3:
+					party.team.append(BattleEngine.make_pokemon("pikachu", 12))
+					party.team.append(BattleEngine.make_pokemon("lapras", 20))
+				battle._menu()
+				match bm:
+					"moves": battle._moves()
+					"bag": battle._bag()
+					"balls": battle._bag("balls")
+					"team": battle._team()
+					"info", "moveinfo":
+						battle.field = {"weather": "RAIN", "weather_turns": 3, "terrain": "GRASSY", "terrain_turns": 4}
+						battle.lead.stages.attack = 2; battle.wild.stages.speed = -1
+						battle.wild.volatile["confuse_turns"] = 2; battle.lead.volatile["reflect_turns"] = 4
+						battle._info("moves" if bm == "moveinfo" else "field")
+				for f in 20: await get_tree().process_frame
 			var cs := OS.get_environment("PW3D_CAMSHOT").split(":")
 			if cs[0] != "":
 				battle.scene.cam_shot(cs[0], cs[1] if cs.size() > 1 else "enemy")
