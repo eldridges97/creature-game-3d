@@ -1588,6 +1588,13 @@ func _shot_run() -> void:
 				player.global_position = landmarks.portal + Vector3(0, 0.3, 1.5)
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()
+		# A battle on the spot (battle screen checks): PW3D_BATTLE = species.
+		if OS.get_environment("PW3D_BATTLE") != "":
+			if OS.get_environment("PW3D_TIME") != "": clock.time = float(OS.get_environment("PW3D_TIME"))
+			if OS.get_environment("PW3D_WEATHER") != "": clock.weather = OS.get_environment("PW3D_WEATHER")
+			battle.start(BattleEngine.make_pokemon(OS.get_environment("PW3D_BATTLE"), 20), null)
+			battle.visible = true
+			for f in 150: await get_tree().process_frame
 		# A house of each style in a row (build checks).
 		if OS.get_environment("PW3D_HOUSES") != "":
 			var styles := ["", "SAVANNA ", "TUNDRA ", "DESERT ", "LAKE ", "STILT ", "SNOW "]

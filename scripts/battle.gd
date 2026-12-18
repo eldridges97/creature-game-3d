@@ -22,6 +22,9 @@ var buttons: GridContainer
 var ctx := {}             # boss: save key, art: species art, music
 var nuz_done := {}        # Nuzlocke: islands whose one encounter is used (saved)
 var nuz_blocked := false  # this battle can't be caught (Nuzlocke)
+var scene: BattleScene
+var field := {}           # battle weather / terrain (moves and abilities, or the sky's)
+static var anims := {}    # species -> {front/back: [cols, rows, frames, fps]} (assets/mon/anim.json)
 var safari := {}          # no team: bait, rock and Safari Balls (source_safari_rules.gd)
 const Safari = preload("res://scripts/source_safari_rules.gd")
 
@@ -30,14 +33,20 @@ func setup(m: Node) -> void:
 	layer = 5
 	rng.randomize()
 	box = ColorRect.new()
-	(box as ColorRect).color = Color(0.86, 0.93, 0.84)
+	(box as ColorRect).color = Color(0, 0, 0, 0)
 	box.set_anchors_preset(Control.PRESET_FULL_RECT)
 	box.visible = false
 	add_child(box)
+	scene = BattleScene.new()
+	box.add_child(scene)
+	if anims.is_empty() and FileAccess.file_exists("res://assets/mon/anim.json"):
+		anims = JSON.parse_string(FileAccess.get_file_as_string("res://assets/mon/anim.json"))
 	enemy_tex = _sprite(Vector2(0.62, 0.08))
 	player_tex = _sprite(Vector2(0.1, 0.34))
-	enemy_bar = _label(Vector2(0.06, 0.08))
-	player_bar = _label(Vector2(0.56, 0.42))
+	enemy_tex.visible = false
+	player_tex.visible = false
+	enemy_bar = _label(Vector2(0.03, 0.05))
+	player_bar = _label(Vector2(0.66, 0.5))
 	var panel := ColorRect.new()
 	panel.color = Color(0.16, 0.2, 0.28)
 	panel.anchor_top = 0.68; panel.anchor_right = 1.0; panel.anchor_bottom = 1.0
@@ -66,6 +75,13 @@ func _label(at: Vector2) -> Label:
 	l.anchor_left = at.x; l.anchor_top = at.y
 	l.add_theme_font_size_override("font_size", 30)
 	l.add_theme_color_override("font_color", Color(0.1, 0.1, 0.12))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.97, 0.97, 0.93, 0.85)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(10)
+	sb.border_color = Color(0.2, 0.22, 0.28)
+	sb.set_border_width_all(3)
+	l.add_theme_stylebox_override("normal", sb)
 	box.add_child(l)
 	return l
 
@@ -114,11 +130,74 @@ func start(record: Dictionary, actor: MonActor, context := {}) -> void:
 	turn = 1
 	main.player.process_mode = Node.PROCESS_MODE_DISABLED
 	box.visible = true
-	enemy_tex.texture = front(String(ctx.get("art", wild.species)))
-	player_tex.texture = null if safari else PokemonData.texture(lead.species, "back")
-	_say(("%s attacks!" if ctx.has("boss") else "A wild %s appeared!") % (("MEGA " if ctx.has("art") else "") + _name(wild)))
+	main.get_viewport().disable_3d = true
+	var place: String = "SEA" if main.player.get("surfing") else main.features.biome_at(main.player.global_position.x, main.player.global_position.z)
+	if OS.get_environment("PW3D_PLACE") != "": place = OS.get_environment("PW3D_PLACE")
+	var ck := int(main.cave.kind) if main.cave != null else -1
+	if OS.get_environment("PW3D_CAVEKIND") != "": ck = int(OS.get_environment("PW3D_CAVEKIND"))
+	scene.build(place, main.clock.time, ck, rng.randi(), main.clock.weather)
+	_show_mon("enemy", String(ctx.get("art", wild.species)))
+	if safari: scene.set_mon("player", null)
+	else: _show_mon("player", lead.species)
+	# The sky's weather carries into battle (rain, sand, snow); abilities
+	# like Drizzle take over as the Pokémon come out.
+	field = {}
+	var sky_w: String = {"rain": "RAIN", "storm": "RAIN", "sandstorm": "SANDSTORM", "snow": "SNOW", "blizzard": "SNOW"}.get(main.clock.weather, "")
+	if sky_w != "" and main.cave == null:
+		field.weather = sky_w
+		field.weather_turns = 999
+	var intro := ("%s attacks!" if ctx.has("boss") else "A wild %s appeared!") % (("MEGA " if ctx.has("art") else "") + _name(wild))
+	var msgs := []
+	for pk in [wild] + ([] if safari else [lead]):
+		var m := BattleEngine.switch_in_message(pk, [lead] if pk == wild else [wild], field)
+		if m != "": msgs.append(m)
+		var t := _surge(pk)
+		if t != "": msgs.append(t)
+	_field_changed()
+	_say(intro + ("\n" + " ".join(msgs) if msgs else ""))
 	_refresh()
 	_menu()
+
+const SURGES := {"ELECTRIC SURGE": "ELECTRIC", "GRASSY SURGE": "GRASSY", "MISTY SURGE": "MISTY", "PSYCHIC SURGE": "PSYCHIC"}
+const TERRAIN_MOVES := {"ELECTRIC TERRAIN": "ELECTRIC", "GRASSY TERRAIN": "GRASSY", "MISTY TERRAIN": "MISTY", "PSYCHIC TERRAIN": "PSYCHIC"}
+
+## Terrain-setting ability on switch-in: message, or "".
+func _surge(pk: Dictionary) -> String:
+	var ab := String(pk.get("ability", ""))
+	if not SURGES.has(ab): return ""
+	field.terrain = SURGES[ab]
+	field.terrain_turns = 5
+	return "%s's %s covered the field!" % [_name(pk), ab]
+
+## Show the field's weather and terrain in the 3D scene.
+func _field_changed() -> void:
+	scene.set_weather(String(field.get("weather", "")), main.clock.weather)
+	if String(field.get("terrain", "")) != scene.terrain: scene.set_terrain(String(field.get("terrain", "")))
+
+## End of a turn: weather and terrain wear off.
+func _field_tick() -> void:
+	for k in ["weather", "terrain"]:
+		if String(field.get(k, "")) == "": continue
+		field[k + "_turns"] = int(field.get(k + "_turns", 5)) - 1
+		if int(field[k + "_turns"]) <= 0:
+			var was := String(field[k])
+			field[k] = ""
+			_field_changed()
+			var end_msg: String = {"RAIN": "The rain stopped.", "SUN": "The sunlight faded.", "SANDSTORM": "The sandstorm subsided.",
+				"HAIL": "The hail stopped.", "SNOW": "The snow stopped."}.get(was, "The terrain returned to normal.")
+			await _pause(end_msg)
+
+## Art on a pad: the animated Gen 5 sheet where there is one, else the
+## still (which breathes).
+func _show_mon(which: String, species: String) -> void:
+	var side := "front" if which == "enemy" else "back"
+	var sp := PokemonData.source_species(species)
+	var a = anims.get(sp, {}).get(side)
+	var path := "res://assets/mon/%s/%s_anim.png" % [sp, side]
+	if a != null and ResourceLoader.exists(path):
+		scene.set_mon(which, load(path), Vector2i(int(a[0]), int(a[1])), int(a[2]), float(a[3]))
+	else:
+		scene.set_mon(which, front(species) if which == "enemy" else PokemonData.texture(species, "back"))
 
 func _name(p: Dictionary) -> String:
 	return PokemonData.battle_display_name(p.species)
@@ -187,19 +266,31 @@ func _fight(mv: String) -> void:
 	if not first: order.reverse()
 	for o in order:
 		if o[0].hp <= 0 or o[1].hp <= 0: continue
-		var r := BattleEngine.use_move(o[0], o[1], o[2], rng)
+		var hp0: int = int(o[1].hp)
+		var r := BattleEngine.use_move(o[0], o[1], o[2], rng, field)
+		if int(o[1].hp) < hp0: scene.hit("enemy" if o[1] == wild else "player")
+		if String(r.get("weather", "")) != "" and bool(r.get("executed", true)):
+			field.weather = r.weather
+			field.weather_turns = 5
+			_field_changed()
+		if TERRAIN_MOVES.has(String(o[2]).to_upper()) and bool(r.get("executed", true)):
+			field.terrain = TERRAIN_MOVES[String(o[2]).to_upper()]
+			field.terrain_turns = 5
+			_field_changed()
 		await _pause(String(r.get("message", "")))
 		if r.get("effectiveness", 1.0) > 1.0: await _pause("It's super effective!")
 		elif r.get("effectiveness", 1.0) < 1.0 and r.get("effectiveness", 1.0) > 0.0: await _pause("It's not very effective...")
 	for p in [lead, wild]:
 		if p.hp > 0:
-			var m := BattleEngine.end_turn(p, {}, wild if p == lead else lead, rng)
+			var m := BattleEngine.end_turn(p, field, wild if p == lead else lead, rng)
 			if m != "": await _pause(m)
+	await _field_tick()
 	turn += 1
 	await _after()
 
 func _after() -> void:
 	if wild.hp <= 0:
+		scene.faint("enemy")
 		await _pause("The wild %s fainted!" % _name(wild))
 		var exp := maxi(1, roundi(BattleEngine.experience_reward(wild) * float(WorldSettings.val("exp"))))
 		await _pause("%s gained %d EXP." % [_name(lead), exp])
@@ -211,6 +302,7 @@ func _after() -> void:
 		_end(true)
 		return
 	if lead.hp <= 0:
+		scene.faint("player")
 		await _pause("%s fainted!" % _name(lead))
 		var next: Dictionary = main.party.lead()
 		if next.is_empty():
@@ -225,8 +317,12 @@ func _after() -> void:
 			_end(false)
 			return
 		lead = next
-		player_tex.texture = PokemonData.texture(lead.species, "back")
+		_show_mon("player", lead.species)
 		await _pause("Go, %s!" % _name(lead))
+		var sm := BattleEngine.switch_in_message(lead, [wild], field)
+		var tm := _surge(lead)
+		_field_changed()
+		if sm != "" or tm != "": await _pause((sm + " " + tm).strip_edges())
 	busy = false
 	_menu()
 
@@ -321,6 +417,7 @@ func _end(won: bool, got := false) -> void:
 	if wild_actor != null and is_instance_valid(wild_actor): wild_actor.queue_free()
 	wild_actor = null
 	box.visible = false
+	main.get_viewport().disable_3d = false
 	busy = false
 	active = false
 	main.player.process_mode = Node.PROCESS_MODE_INHERIT
