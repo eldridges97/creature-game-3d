@@ -404,17 +404,10 @@ func _moves(pick := -1) -> void:
 			if move_pick == i: _fight(mv)
 			else: _moves(i))
 		move_card.add_child(pill)
-		var chip := Panel.new()
-		chip.add_theme_stylebox_override("panel", _sb(col, col.lightened(0.3), 2, 22))
-		chip.anchor_top = 0.14; chip.anchor_bottom = 0.86; chip.anchor_left = 0.03; chip.anchor_right = 0.03
-		chip.offset_right = 46
-		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var chip := _type_icon(ty)
+		chip.anchor_top = 0.1; chip.anchor_bottom = 0.9; chip.anchor_left = 0.03; chip.anchor_right = 0.03
+		chip.offset_right = 52
 		pill.add_child(chip)
-		var tl := _lbl(ty.substr(0, 3), 15, Color.WHITE)
-		tl.set_anchors_preset(Control.PRESET_FULL_RECT)
-		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		chip.add_child(tl)
 		var dark := Color(0.12, 0.1, 0.25) if on else Color.WHITE
 		var nm := _lbl(mv.replace("_", " ").capitalize(), 26, dark)
 		nm.position = Vector2(66, 2)
@@ -445,6 +438,13 @@ func _moves(pick := -1) -> void:
 	card.anchor_left = 0.01; card.anchor_right = 0.56; card.anchor_top = 0.62; card.anchor_bottom = 0.985
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	move_card.add_child(card)
+	var mty := String(inf.get("type", "NORMAL")).to_upper()
+	var mi := _type_icon(mty)
+	mi.anchor_left = 0.03; mi.anchor_top = 0.44; mi.offset_right = 40; mi.offset_bottom = 40
+	card.add_child(mi)
+	var mn := _lbl(mv2.replace("_", " ").capitalize() + "   " + mty.capitalize(), 22, Color.WHITE)
+	mn.anchor_left = 0.03; mn.anchor_top = 0.44; mn.offset_left = 50; mn.offset_top = 6
+	card.add_child(mn)
 	var cells := [["Category", String(inf.get("category", "")).capitalize()], ["Power", str(int(inf.power)) if int(inf.get("power", 0)) > 1 else "—"],
 		["Accuracy", str(int(inf.accuracy)) if int(inf.get("accuracy", 0)) > 0 else "—"]]
 	for k in 3:
@@ -461,7 +461,7 @@ func _moves(pick := -1) -> void:
 		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		card.add_child(vl)
 	var d := _lbl(String(move_desc.get(mv2, "")) + "\n(Tap the move again to use it.)", 21, Color(0.9, 0.9, 1.0))
-	d.anchor_left = 0.03; d.anchor_right = 0.97; d.anchor_top = 0.44; d.anchor_bottom = 0.97
+	d.anchor_left = 0.03; d.anchor_right = 0.97; d.anchor_top = 0.62; d.anchor_bottom = 0.98
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card.add_child(d)
 
@@ -470,6 +470,16 @@ func _leave_moves() -> void:
 	player_hud.panel.visible = true
 	buttons.visible = true
 	_menu()
+
+## The type's round symbol.
+func _type_icon(ty: String) -> TextureRect:
+	var r := TextureRect.new()
+	var path := "res://assets/types/%s.png" % ty.to_lower()
+	r.texture = load(path) if ResourceLoader.exists(path) else null
+	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return r
 
 func _lbl(t: String, size: int, col: Color) -> Label:
 	var l := Label.new()
@@ -643,11 +653,15 @@ func _status_screen(foe: bool, pick := 0) -> void:
 		var ty := String(types[k]).to_upper()
 		var c: Color = TYPE_COL.get(ty, Color.GRAY)
 		var chip := Panel.new()
-		chip.add_theme_stylebox_override("panel", _sb(c, c.lightened(0.3), 2, 8))
-		chip.anchor_left = 0.05 + k * 0.47; chip.anchor_right = chip.anchor_left + 0.43; chip.offset_top = 76; chip.offset_bottom = 106
+		chip.add_theme_stylebox_override("panel", _sb(c.darkened(0.25), c, 2, 16))
+		chip.anchor_left = 0.05 + k * 0.47; chip.anchor_right = chip.anchor_left + 0.43; chip.offset_top = 74; chip.offset_bottom = 108
 		card.add_child(chip)
+		var ti := _type_icon(ty)
+		ti.offset_left = 2; ti.offset_top = 1; ti.offset_right = 34; ti.offset_bottom = 33
+		chip.add_child(ti)
 		var tl := _lbl(ty, 18, Color.WHITE)
-		tl.set_anchors_preset(Control.PRESET_FULL_RECT); tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		tl.set_anchors_preset(Control.PRESET_FULL_RECT); tl.offset_left = 30
+		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		chip.add_child(tl)
 	var abil := String(pk.get("ability", ""))
 	if abil != "":
