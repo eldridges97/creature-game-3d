@@ -9,23 +9,23 @@ const G := IslandGen.G
 ## Ground layer -> [sprite, chance per m², blocks?]
 const RULES := {
 	G.MEADOW: [["tree_large1_oak1", 0.003, true], ["tree_oak1", 0.003, true], ["tree_birch1", 0.002, true],
-		["maple_tree1", 0.002, true], ["bush2_color", 0.005, true], ["petals_flower1", 0.012, false], ["flower", 0.02, false],
+		["maple_tree1", 0.002, true], ["tree3d_ginkgo", 0.0004, true], ["bush2_color", 0.005, true], ["petals_flower1", 0.012, false], ["flower", 0.02, false],
 		["rock1_color", 0.0015, true], ["stump_mossy1", 0.0008, true]],
 	G.TALL: [["tree_large1_oak1", 0.012, true], ["tree_large1_oak2", 0.012, true], ["tree_oak1", 0.012, true],
 		["tree_large1_maple1", 0.008, true], ["tree_large1_birch1", 0.006, true], ["bush2_color", 0.008, true],
 		["mushroom_cluster1", 0.002, false], ["mushroom_redcap1", 0.004, false], ["stump_mossy1", 0.002, true]],
-	G.TAIGA: [["taiga_tree1", 0.03, true], ["tree_spruce2", 0.01, true], ["tree_pine1", 0.01, true], ["rock4", 0.003, true]],
+	G.TAIGA: [["taiga_tree1", 0.03, true], ["tree_spruce2", 0.01, true], ["tree_pine1", 0.01, true], ["tree3d_aspen", 0.004, true], ["rock4", 0.003, true]],
 	G.SNOW: [["tree_spruce1", 0.012, true], ["rock_ice2", 0.003, true]],
 	G.ICE: [["rock_ice2", 0.004, true]],
-	G.ALPINE: [["tree_spruce1", 0.008, true], ["flower", 0.03, false], ["rock4", 0.004, true]],
+	G.ALPINE: [["tree_spruce1", 0.008, true], ["tree3d_aspen", 0.002, true], ["flower", 0.03, false], ["rock4", 0.004, true]],
 	G.FLOOR: [["rock4", 0.008, true], ["rock1_color", 0.004, true]],
-	G.SAVANNA: [["tree_savanna1", 0.0025, true], ["bush_savanna1", 0.008, true]],
-	G.DESERT: [["cactus2", 0.003, true], ["cactus3", 0.002, true], ["cactus1", 0.003, true], ["aloe_large1", 0.0015, true], ["rock1_color", 0.001, true]],
+	G.SAVANNA: [["tree_savanna1", 0.0025, true], ["tree3d_baobab", 0.0006, true], ["bush_savanna1", 0.008, true]],
+	G.DESERT: [["tree3d_joshua", 0.0008, true], ["cactus2", 0.003, true], ["cactus3", 0.002, true], ["cactus1", 0.003, true], ["aloe_large1", 0.0015, true], ["rock1_color", 0.001, true]],
 	G.BADLANDS: [["badlands_rock1", 0.006, true], ["cactus4", 0.002, true]],
 	G.VOLCANO: [["rock_volcano1", 0.008, true], ["ash_rock1", 0.004, true]],
 	G.ASH: [["ash_tree1", 0.008, true], ["ash_rock1", 0.004, true]],
 	G.SWAMP_MUD: [["swamp_tree10", 0.02, true], ["swamp_willowtree1", 0.01, true], ["swamp_roottree1", 0.008, true],
-		["swamp_deadtree1", 0.003, true], ["swamp_glowtree1", 0.0015, true], ["swamp_cattail1", 0.02, false], ["mushroom_redcap1", 0.004, false]],
+		["swamp_deadtree1", 0.003, true], ["tree3d_cypress", 0.006, true], ["swamp_glowtree1", 0.0015, true], ["swamp_cattail1", 0.02, false], ["mushroom_redcap1", 0.004, false]],
 	G.SWAMP_GRASS: [["swamp_tree10", 0.012, true], ["swamp_willowtree1", 0.008, true], ["swamp_cattail1", 0.03, false]],
 	G.HAUNTED: [["haunted_tree1", 0.03, true], ["haunted_tree4", 0.01, true], ["grass_mushroom1", 0.01, false], ["mushroom_giant1", 0.0008, true]],
 	G.SAND: [["palm_tree2", 0.004, true], ["palm_tree3", 0.003, true]],
@@ -33,7 +33,7 @@ const RULES := {
 	G.DIRT: [["rock1_color", 0.003, true]],
 }
 ## Warm, wet forest becomes jungle.
-const JUNGLE := [["palm_tree4", 0.01, true], ["palm_tree5", 0.008, true], ["jungle_vinetree1", 0.02, true],
+const JUNGLE := [["palm_tree4", 0.01, true], ["palm_tree5", 0.008, true], ["jungle_vinetree1", 0.02, true], ["tree3d_banyan", 0.002, true],
 	["bamboo1", 0.01, true], ["mushroom_redcap1", 0.003, false]]
 ## Flower colours (the old game's flower tiles); each patch leans to one.
 const FLOWERS := ["flower_yellow1", "flower_blue1", "flower_pink1", "flower_orange1", "alpine_flower1"]
@@ -71,6 +71,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	reef.seed = seed_value + 55
 	reef.frequency = 1.0 / 14.0
 	var flats := {}
+	var trees := {}   # cells holding a 3D tree: keep trunks 2 m apart
 	for j in range(2, s - 2):
 		for i in range(2, s - 2):
 			var k := j * s + i
@@ -151,6 +152,13 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 						if rng.randf() < 0.2: c = rng.randi() % FLOWERS.size()
 						_add(spots, FLOWERS[c], p)
 					else:
+						if Trees3D.of(String(r[0])) != "":
+							var crowded := false
+							for dj in range(-2, 3):
+								for di in range(-2, 3):
+									if trees.has(Vector2i(i + di, j + dj)): crowded = true
+							if crowded: break
+							trees[Vector2i(i, j)] = true
 						var nm := _wood_swap(String(r[0]), g, i, j, seed_value)
 						if nm.begins_with("fallen_log_"):
 							_add(spots, nm, p)   # boxed along its length when drawn
@@ -196,11 +204,12 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			solid.append([rp, rock])
 	var big: Array = []   # [position, radius, height] for large boulders (not gathered)
 	_boulders(gen, seed_value, spots, solid, big)
+	_tree_clusters(gen, seed_value, spots, solid)
 	var count := 0
 	objects.clear()
 	shapes.clear()
 	for name in spots:
-		if Props3D.ROCKS.has(name) or name.begins_with("boulder:") or name.begins_with("fallen_log_") or name.begins_with("stump_") or Props3D.plant(name, 0) != null:
+		if Trees3D.of(name) != "" or Props3D.ROCKS.has(name) or name.begins_with("boulder:") or name.begins_with("fallen_log_") or name.begins_with("stump_") or Props3D.plant(name, 0) != null:
 			count += _batch3d(parent, name, spots[name], rng, gen)
 			continue
 		var mm := _batch(parent, name, spots[name], rng)
@@ -245,6 +254,7 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		if not name.begins_with("boulder:") and Props3D.ROCKS.has(name):
 			var gi := clampi(int(p.z), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(p.x), 0, IslandGen.SIZE - 1)
 			b = Props3D.biome_of(gen.ground_id[gi])
+		if Trees3D.of(name) != "": b = "%d,%d" % [int(p.x / 48.0), int(p.z / 48.0)]
 		var key := "%d:%s" % [v, b]
 		if not groups.has(key): groups[key] = []
 		groups[key].append(p)
@@ -254,7 +264,10 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		var mesh: Mesh
 		var m: Material = null
 		var sc := 1.0
-		if Props3D.plant(name, v) != null:
+		if Trees3D.of(name) != "":
+			mesh = Trees3D.mesh_for(name, v)
+			sc = Trees3D.size_of(name)
+		elif Props3D.plant(name, v) != null:
 			mesh = Props3D.plant(name, v)
 		elif name.begins_with("fallen_log_"):
 			mesh = Props3D.log_mesh(name.trim_prefix("fallen_log_"))
@@ -268,6 +281,7 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		else:
 			mesh = Props3D.rock(name, v)
 			m = Props3D.biome_mat(b) if b != "" else Props3D.rock_mat(name)
+		if Trees3D.of(name) != "": m = null
 		var xfs: Array = []
 		for p in groups[key]: xfs.append(Props3D.xf(p, sc * rng.randf_range(0.9, 1.1), rng))
 		var mm := Props3D.batch(parent, mesh, m, xfs, sc > 0.8 and Props3D.plant(name, 0) == null)
@@ -391,6 +405,46 @@ static func _cluster(biome: String, x: float, z: float, br: RandomNumberGenerato
 					var q := Vector2(x, z) + Vector2(br.randf_range(-3.0, 3.0), br.randf_range(-3.0, 3.0))
 					if ok.call(q.x, q.y, 0.5) and free.call(q.x, q.y, 0.6): put.call("boulder:%s:%d:2.2" % [biome, br.randi() % 3], q.x, q.y, 2.2, 0.9)
 
+## Groves: tree clusters by ground (Trees3D.CLUSTERS), own random stream so
+## nothing else moves. Only on open, flat, dry ground clear of other solids.
+const GROVES := {G.MEADOW: ["oak_grove", "birch_stand", "maple_ring", "mixed_edge"], G.TALL: ["oak_grove", "mixed_edge", "maple_ring"],
+	G.TAIGA: ["spruce_clump", "aspen_grove", "redwood_grove"], G.SNOW: ["fir_line"], G.ALPINE: ["fir_line", "aspen_grove"],
+	G.SAND: ["palm_trio"], G.SWAMP_MUD: ["cypress_knees", "dead_snag"], G.SWAMP_GRASS: ["cypress_knees"], G.ASH: ["dead_snag"]}
+
+static func _tree_clusters(gen: IslandGen, seed_value: int, spots: Dictionary, solid: Array) -> void:
+	var s := IslandGen.SIZE
+	var cr := RandomNumberGenerator.new()
+	cr.seed = seed_value * 17 + 9001
+	var taken := {}
+	for sp in solid: taken[Vector2i(int(sp[0].x), int(sp[0].z))] = true
+	for j in range(8, s - 8, 6):
+		for i in range(8, s - 8, 6):
+			var k := j * s + i
+			var g: int = gen.ground_id[k]
+			if not GROVES.has(g) or gen.water_kind[k] != 0 or cr.randf() > 0.012: continue
+			if gen.zone[k] in [IslandGen.ZONE.VOLCANO_ISLET, IslandGen.ZONE.ROCK_ISLET, IslandGen.ZONE.ICEBERG, IslandGen.ZONE.SPIRE]: continue
+			if gen.pocket[k] != 0: continue
+			var list: Array = GROVES[g]
+			var cname: String = list[cr.randi() % list.size()]
+			if g == G.TALL and gen.temp[k] > 0.66: cname = "bamboo_thicket"
+			for t: Array in Trees3D.cluster(cname, cr.randi()):
+				var q := Vector3(i + 0.5, 0, j + 0.5) + (t[2] as Vector3)
+				var qi := Vector2i(int(q.x), int(q.z))
+				if qi.x < 3 or qi.y < 3 or qi.x >= s - 3 or qi.y >= s - 3: continue
+				var qk := qi.y * s + qi.x
+				if gen.water_kind[qk] != 0 or gen.near_cave(qi.x, qi.y) or gen.wet_at(q.x, q.z): continue
+				if absf(gen.height_at(q.x + 0.8, q.z) - gen.height_at(q.x - 0.8, q.z)) > 0.45 or absf(gen.height_at(q.x, q.z + 0.8) - gen.height_at(q.x, q.z - 0.8)) > 0.45: continue
+				var near := false
+				for dj in range(-1, 2):
+					for di in range(-1, 2):
+						if taken.has(qi + Vector2i(di, dj)): near = true
+				if near: continue
+				q.y = gen.height_at(q.x, q.z)
+				var nm := "tree3d_" + String(t[0])
+				_add(spots, nm, q)
+				solid.append([q, nm])
+				taken[qi] = true
+
 ## As in the old game: some forest trees lie fallen (4.5%), stand as big
 ## rooted stumps (1.5%) or were cut to stumps (5%), by the tree's kind.
 ## Hashed from the spot, so nothing else on the island moves.
@@ -416,6 +470,11 @@ static var _solid_cache := {}
 ## A collider sized to the sprite: trees block at the trunk only, rocks and
 ## bushes about as wide as they're drawn, as tall as they stand.
 static func _solid_shape(name: String) -> CollisionShape3D:
+	if not _solid_cache.has(name) and Trees3D.of(name) != "":
+		var tc := CylinderShape3D.new()
+		tc.radius = Trees3D.TRUNK[Trees3D.of(name)] * Trees3D.size_of(name) * 0.9
+		tc.height = 3.0
+		_solid_cache[name] = tc
 	if not _solid_cache.has(name) and name.begins_with("boulder_"):
 		var cyl := CylinderShape3D.new()
 		cyl.radius = float(name.trim_prefix("boulder_")) / 100.0
@@ -481,7 +540,12 @@ static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberG
 
 ## A grown tree (from a planted sapling), gatherable like the rest.
 static func grow_tree(parent: Node3D, p: Vector3, name: String) -> void:
-	var mm := _batch(parent, name, [p], RandomNumberGenerator.new())
+	var mm: MultiMesh
+	if Trees3D.of(name) != "":
+		var gr := RandomNumberGenerator.new()
+		mm = Props3D.batch(parent, Trees3D.mesh_for(name, absi(int(p.x * 3.0) * 7 + int(p.z * 3.0) * 13) % 3), null, [Props3D.xf(p, Trees3D.size_of(name), gr)])
+	else:
+		mm = _batch(parent, name, [p], RandomNumberGenerator.new())
 	objects.append([name, p, mm, 0])
 	var body := StaticBody3D.new()
 	var cs := _solid_shape(name)

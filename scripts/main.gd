@@ -498,6 +498,7 @@ func _edge_check() -> void:
 		_queue_build()
 
 func _process(delta: float) -> void:
+	if player != null: RenderingServer.global_shader_parameter_set("player_pos", player.global_position)
 	if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
 		WorkerThreadPool.wait_for_task_completion(task_id)
 		task_id = -1
