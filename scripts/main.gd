@@ -1588,6 +1588,28 @@ func _shot_run() -> void:
 				player.global_position = landmarks.portal + Vector3(0, 0.3, 1.5)
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()
+		# A house of each style in a row (build checks).
+		if OS.get_environment("PW3D_HOUSES") != "":
+			var styles := ["", "SAVANNA ", "TUNDRA ", "DESERT ", "LAKE ", "STILT ", "SNOW "]
+			var o0 := player.global_position + Vector3(-24, 0, -9)
+			for si in styles.size():
+				var o := o0 + Vector3(si * 8, 0, 0)
+				for dz in range(0, 5):
+					for dx in range(0, 6):
+						var edge := dx == 0 or dz == 0 or dx == 5 or dz == 4
+						var at := o + Vector3(dx, 0, dz)
+						if edge:
+							var pc := "DOOR" if dz == 4 and dx == 3 else ("WINDOW" if (dz == 4 and dx == 1) or (dx == 5 and dz == 2) else "WALL")
+							survival.houses.place(styles[si] + pc, at)
+						else:
+							survival.houses.place(styles[si] + "ROOF", at)
+			var fo := o0 + Vector3(8 * 7, 0, 0)
+			var items := ["BED", "TABLE", "STOOL", "SHELF", "COUCH 2", "CLOCK", "PLANT", "TRASH CAN", "CARPET 3", "VANITY", "DRESSER", "FLOOR"]
+			for ii in items.size(): survival.houses.place(items[ii], fo + Vector3((ii % 4) * 1.6, 0, (ii / 4) * 1.6))
+			player.global_position = o0 + Vector3(float(OS.get_environment("PW3D_HOUSES")), 0.3, 7)
+			zoom = float(OS.get_environment("PW3D_HZ")) if OS.get_environment("PW3D_HZ") != "" else 0.55
+			cam_focus = player.global_position
+			camera.global_position = cam_focus + cam_off()
 		# Inside cave n, a few steps in, for prop checks.
 		if OS.get_environment("PW3D_INCAVE") != "":
 			_enter_cave(int(OS.get_environment("PW3D_INCAVE")) % gen.caves.size())
