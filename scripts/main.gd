@@ -344,6 +344,7 @@ func _loading_update() -> void:
 	if not job.is_empty() and job.get("built", 0) > 0:
 		frac = 0.85 + 0.15 * float(job.built) / float(maxi(1, job.total))
 	load_bar.value = frac
+	if title != null and title.splash != null: title.splash.progress = frac
 	load_text.text = "Building island..." if build_pending > 0 else "Generating island..."
 
 func _queue_build() -> void:

@@ -8,7 +8,6 @@ signal play(slot: int)
 signal new_world(slot: int, settings: Dictionary, seed: int)
 signal open_options
 
-const BG := "res://assets/ui/title_bg.png"
 const GOLD := Color(1.0, 0.92, 0.66)
 const DIFF := {
 	"easy": "Lower wild levels, easier catches, more EXP.",
@@ -29,17 +28,10 @@ var type_checks := {}
 var first_pick: OptionButton
 var note: Label
 var armed := -1                  # slot whose Delete was pressed once
-var still: TextureRect           # the picture shown until the live island is built
+var splash: Splash              # covers the menu until its island is built
 
 func _ready() -> void:
 	layer = 30
-	still = TextureRect.new()
-	if ResourceLoader.exists(BG): still.texture = load(BG)
-	still.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	still.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	still.set_anchors_preset(Control.PRESET_FULL_RECT)
-	still.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(still)
 	# Darker on the left, where the buttons sit.
 	var g := Gradient.new()
 	g.set_color(0, Color(0.03, 0.05, 0.09, 0.62))
@@ -55,10 +47,19 @@ func _ready() -> void:
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(shade)
 	show_page("main")
+	splash = Splash.new()
+	add_child(splash)
 
-## The live island is ready: fade the still picture away.
+## The live island is ready: finish the bar, hold a moment, fade the splash.
 func reveal() -> void:
-	create_tween().tween_property(still, "modulate:a", 0.0, 1.5)
+	if splash == null: return
+	splash.progress = 1.0
+	var s := splash
+	splash = null
+	var tw := create_tween()
+	tw.tween_interval(maxf(0.6, 2.5 - s.t))
+	tw.tween_property(s, "modulate:a", 0.0, 1.2)
+	tw.tween_callback(s.queue_free)
 
 # ---------------------------------------------------------------- bits
 
@@ -112,6 +113,7 @@ func show_page(n: String) -> void:
 	var p: Control = call("_page_" + n)
 	pages[n] = p
 	add_child(p)
+	if splash != null: move_child(splash, -1)
 
 # ---------------------------------------------------------------- main
 
