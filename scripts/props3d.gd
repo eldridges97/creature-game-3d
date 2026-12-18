@@ -462,3 +462,422 @@ static func batch(parent: Node3D, mesh: Mesh, m: Material, xfs: Array, shadows :
 ## A placement: at p, size s, turned by a random yaw from rng.
 static func xf(p: Vector3, s: float, rng: RandomNumberGenerator) -> Transform3D:
 	return Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * s), p)
+
+# ---------------------------------------------------------------- wood
+
+## Bark per tree kind: [dark, mid, light, hi, pattern, accent, moss, moss_cut].
+const BARK := {
+	"oak": [Color(0.2, 0.12, 0.07), Color(0.33, 0.21, 0.12), Color(0.45, 0.3, 0.17), Color(0.56, 0.39, 0.23), 6, Color(0.1, 0.06, 0.04), MOSS, 1.0],
+	"mossy": [Color(0.2, 0.12, 0.07), Color(0.33, 0.21, 0.12), Color(0.45, 0.3, 0.17), Color(0.56, 0.39, 0.23), 6, Color(0.1, 0.06, 0.04), MOSS, 0.3],
+	"birch": [Color(0.55, 0.55, 0.53), Color(0.76, 0.76, 0.73), Color(0.88, 0.88, 0.85), Color(0.96, 0.96, 0.93), 6, Color(0.12, 0.12, 0.12), MOSS, 2.0],
+	"spruce": [Color(0.14, 0.1, 0.09), Color(0.24, 0.17, 0.14), Color(0.33, 0.24, 0.19), Color(0.42, 0.32, 0.26), 6, Color(0.08, 0.05, 0.04), MOSS, 0.9],
+}
+## Cut wood: [dark, ring, wood, hi, 7, bark rim].
+const CUT := {
+	"oak": [Color(0.3, 0.2, 0.12), Color(0.66, 0.47, 0.28), Color(0.84, 0.66, 0.43), Color(0.92, 0.77, 0.55), 7, Color(0.33, 0.21, 0.12)],
+	"birch": [Color(0.4, 0.32, 0.22), Color(0.78, 0.66, 0.48), Color(0.92, 0.84, 0.66), Color(0.97, 0.9, 0.75), 7, Color(0.76, 0.76, 0.73)],
+	"spruce": [Color(0.26, 0.17, 0.11), Color(0.6, 0.42, 0.26), Color(0.78, 0.6, 0.4), Color(0.88, 0.72, 0.5), 7, Color(0.24, 0.17, 0.14)],
+}
+const SHROOM := [Color(0.45, 0.08, 0.07), Color(0.7, 0.14, 0.11), Color(0.85, 0.25, 0.18), Color(0.95, 0.45, 0.35), 0]
+const STEM := [Color(0.62, 0.58, 0.5), Color(0.8, 0.77, 0.7), Color(0.9, 0.88, 0.82), Color(0.97, 0.96, 0.92), 0]
+
+static func bark_mat(kind: String) -> ShaderMaterial:
+	var key := "bark:" + kind
+	if _mats.has(key): return _mats[key]
+	var m := spec_mat(key, BARK[kind])
+	m.set_shader_parameter("moss_on", true)
+	m.set_shader_parameter("bark_dash", kind == "birch")
+	m.set_shader_parameter("pattern", 6)
+	return m
+
+static func cut_mat(kind: String) -> ShaderMaterial:
+	return spec_mat("cut:" + kind, CUT["oak" if kind == "mossy" else kind])
+
+## A triangle with UVs, its normal turned toward `out`.
+static func _tri(st: SurfaceTool, p: Array, uv: Array, out: Vector3, xf: Transform3D) -> void:
+	var p0: Vector3 = p[0]
+	var nn := ((p[1] as Vector3) - p0).cross((p[2] as Vector3) - p0).normalized()
+	var order := [0, 1, 2]
+	if nn.dot(out) < 0:
+		nn = -nn
+		order = [0, 2, 1]
+	var nb := xf.basis.orthonormalized()
+	# Godot fronts are clockwise: emit reversed.
+	for i in [order[0], order[2], order[1]]:
+		st.set_normal(nb * nn)
+		st.set_uv(uv[i])
+		st.add_vertex(xf * (p[i] as Vector3))
+
+## A trunk piece up local Y from 0 to h: radius r0 to r1, wobbly; roots
+## flare the foot; hollow (0-1 of the radius) opens the top (and the
+## foot if `both`); jag breaks the top into splinters; caps cut faces.
+static func _tube(bark: SurfaceTool, cut: SurfaceTool, rng: RandomNumberGenerator, h: float, r0: float, r1: float,
+		xf := Transform3D.IDENTITY, roots := 0, hollow := 0.0, jag := 0.0, both := false, sides := 10, segs := 4) -> void:
+	var rings: Array = []
+	var lean := Vector2(rng.randf_range(-0.06, 0.06), rng.randf_range(-0.06, 0.06))
+	for k in segs + 1:
+		var t := float(k) / segs
+		var ring: Array = []
+		for sd in sides:
+			var an := TAU * sd / sides
+			var r := lerpf(r0, r1, t) * (1.0 + rng.randf_range(-0.06, 0.06))
+			if roots > 0 and k == 0: r *= 1.15
+			var y := t * h
+			if jag > 0.0 and k == segs: y += rng.randf_range(-jag, jag * 0.4) - jag * 0.3
+			ring.append(Vector3(cos(an) * r + lean.x * t * h, y, sin(an) * r + lean.y * t * h))
+		rings.append(ring)
+	var circ := TAU * (r0 + r1) * 0.5
+	for k in segs:
+		for sd in sides:
+			var s2 := (sd + 1) % sides
+			var u0 := circ * sd / sides
+			var u1 := circ * (sd + 1) / sides
+			var a0: Vector3 = rings[k][sd]
+			var a1: Vector3 = rings[k][s2]
+			var b0: Vector3 = rings[k + 1][sd]
+			var b1: Vector3 = rings[k + 1][s2]
+			var out := ((a0 + a1 + b0 + b1) * 0.25) * Vector3(1, 0, 1) - Vector3(lean.x, 0, lean.y) * (a0.y + b0.y) * 0.5
+			_tri(bark, [a0, a1, b1], [Vector2(u0, a0.y), Vector2(u1, a1.y), Vector2(u1, b1.y)], out, xf)
+			_tri(bark, [a0, b1, b0], [Vector2(u0, a0.y), Vector2(u1, b1.y), Vector2(u0, b0.y)], out, xf)
+	# Roots: spurs from the foot, out and down into the ground.
+	for k in roots:
+		var an := TAU * k / roots + rng.randf_range(-0.3, 0.3)
+		var dir := Vector3(cos(an), -0.75, sin(an)).normalized()
+		var b := Basis(Vector3.UP.cross(dir).normalized(), Vector3.UP.angle_to(dir))
+		# Tips buried: only the swelling shows above ground.
+		_cone_st(bark, rng, r0 * rng.randf_range(0.42, 0.52), r0 * rng.randf_range(1.6, 2.0), 6, 3, 0.1, 0.05, xf * Transform3D(b, Vector3(cos(an), 0, sin(an)) * r0 * 0.7 + Vector3(0, h * 0.4, 0)))
+	_cap(cut, rings[segs], hollow, jag, Vector3.UP, xf, rng)
+	if both: _cap(cut, rings[0], hollow, 0.0, Vector3.DOWN, xf, rng)
+
+## The cut (or broken) face of a ring: rings of wood, or a hollow with a
+## dark throat going down.
+static func _cap(cut: SurfaceTool, ring: Array, hollow: float, jag: float, up: Vector3, xf: Transform3D, rng: RandomNumberGenerator) -> void:
+	var n := ring.size()
+	var c := Vector3.ZERO
+	for q in ring: c += q
+	c /= n
+	var rad := 0.0
+	for q in ring: rad += Vector2(q.x - c.x, q.z - c.z).length()
+	rad /= n
+	if jag > 0.0: c.y -= jag * 0.4
+	var uvf := func(q: Vector3) -> Vector2: return Vector2(q.x - c.x, q.z - c.z) / rad
+	if hollow <= 0.0:
+		for sd in n:
+			var a: Vector3 = ring[sd]
+			var b: Vector3 = ring[(sd + 1) % n]
+			_tri(cut, [c, a, b], [Vector2.ZERO, uvf.call(a), uvf.call(b)], up, xf)
+		return
+	var inner: Array = []
+	var deep: Array = []
+	for q: Vector3 in ring:
+		var d := Vector3(q.x - c.x, 0, q.z - c.z) * hollow
+		inner.append(Vector3(c.x, q.y, c.z) + d)
+		deep.append(Vector3(c.x, c.y, c.z) + d * 0.8 - up * rad * 1.4)
+	for sd in n:
+		var s2 := (sd + 1) % n
+		var a: Vector3 = ring[sd]
+		var b: Vector3 = ring[s2]
+		var ia: Vector3 = inner[sd]
+		var ib: Vector3 = inner[s2]
+		_tri(cut, [a, b, ib], [uvf.call(a), uvf.call(b), uvf.call(ib)], up, xf)
+		_tri(cut, [a, ib, ia], [uvf.call(a), uvf.call(ib), uvf.call(ia)], up, xf)
+		# Throat: faces toward the middle, dark.
+		var mid := Vector3(c.x, (ia.y + deep[sd].y) * 0.5, c.z)
+		var dk := Vector2(3, 3)
+		_tri(cut, [ia, ib, deep[s2]], [dk, dk, dk], mid - (ia + ib) * 0.5, xf)
+		_tri(cut, [ia, deep[s2], deep[sd]], [dk, dk, dk], mid - (ia + deep[sd]) * 0.5, xf)
+
+## A toadstool (stem and cap) on the "extra" surface pair.
+static func _shroom(stem: SurfaceTool, cap: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, s: float, xf: Transform3D) -> void:
+	var x2 := xf * Transform3D(Basis(Vector3(rng.randf_range(-0.2, 0.2), 0, rng.randf_range(-0.2, 0.2)).normalized() if rng.randf() < 0.7 else Vector3.UP, rng.randf_range(0.0, 0.25)), at)
+	_cone_st(stem, rng, 0.05 * s, 0.24 * s, 6, 2, 0.05, 0.0, x2)
+	var c2 := x2 * Transform3D(Basis.from_scale(Vector3(1, 0.55, 1)), Vector3(0, 0.17 * s, 0))
+	_cone_st(cap, rng, 0.14 * s, 0.2 * s, 7, 3, 0.05, 0.0, c2)
+
+static func _wood_mesh(parts: Array) -> ArrayMesh:
+	# parts: [[SurfaceTool, material], ...]; empty tools skipped.
+	var am := ArrayMesh.new()
+	for p in parts:
+		var st: SurfaceTool = p[0]
+		var arr := st.commit_to_arrays()
+		if not arr[Mesh.ARRAY_VERTEX] is PackedVector3Array or (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).is_empty(): continue
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		am.surface_set_material(am.get_surface_count() - 1, p[1])
+	return am
+
+## [length, radius] of a fallen log kind.
+static func log_size(kind: String) -> Vector2:
+	return Vector2({"long": 3.6, "mossy_hollow": 2.4, "broken": 2.2}.get(kind, 2.6), {"long": 0.24, "mossy_hollow": 0.4, "birch": 0.27}.get(kind, 0.33))
+
+## Fallen logs, lying along X, centred: oak, mossy_hollow, birch, broken,
+## taiga, long.
+static func log_mesh(kind: String) -> ArrayMesh:
+	var key := "log:" + kind
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var bk := {"birch": "birch", "taiga": "spruce", "mossy_hollow": "mossy", "broken": "oak", "long": "oak"}.get(kind, "oak") as String
+	var bark := _new_st()
+	var cut := _new_st()
+	var stem := _new_st()
+	var cap := _new_st()
+	var L := {"long": 3.6, "mossy_hollow": 2.4, "broken": 2.2}.get(kind, 2.6) as float
+	var r := {"long": 0.24, "mossy_hollow": 0.4, "birch": 0.27}.get(kind, 0.33) as float
+	var lie := Transform3D(Basis(Vector3.BACK, -PI / 2.0), Vector3(-L * 0.5, r * 0.92, 0))
+	var hollow := 0.62 if kind == "mossy_hollow" else 0.0
+	_tube(bark, cut, rng, L, r * 1.04, r * 0.9, lie, 0, hollow, 0.12 if kind == "broken" else 0.0, true, 10, 6)
+	# Broken-off branch stubs.
+	if kind != "mossy_hollow":
+		for k in (3 if kind == "long" else 2):
+			var x := rng.randf_range(-L * 0.35, L * 0.35)
+			var an := rng.randf_range(-1.2, 1.2) + (PI if k % 2 == 1 else 0.0)
+			var dir := Vector3(0.35, cos(an), sin(an)).normalized()
+			var b := Basis(Vector3.UP.cross(dir).normalized(), Vector3.UP.angle_to(dir)) if absf(dir.y) < 0.999 else Basis()
+			_cone_st(bark, rng, r * 0.26, r * 1.0, 6, 3, 0.08, 0.05, Transform3D(b, Vector3(x, r * 0.92, 0) + dir * r * 0.7))
+	if kind == "mossy_hollow":
+		for k in 3: _shroom(stem, cap, rng, Vector3(rng.randf_range(-0.9, 0.9), 0, r * 1.0 + rng.randf_range(0.0, 0.2)), rng.randf_range(0.8, 1.2), Transform3D.IDENTITY)
+	_meshes[key] = _wood_mesh([[bark, bark_mat(bk)], [cut, cut_mat("spruce" if bk == "spruce" else ("birch" if bk == "birch" else "oak"))],
+		[stem, spec_mat("stem", STEM)], [cap, spec_mat("shroom", SHROOM)]])
+	return _meshes[key]
+
+## Stumps, standing: roots (big hollow, rooted), roots_taiga, birch,
+## mossy (hollow, mushrooms), oak, snapped, spruce.
+static func stump_mesh(kind: String) -> ArrayMesh:
+	var key := "stump:" + kind
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var bk := {"birch": "birch", "roots_taiga": "spruce", "spruce": "spruce", "mossy": "mossy"}.get(kind, "oak") as String
+	var bark := _new_st()
+	var cut := _new_st()
+	var stem := _new_st()
+	var cap := _new_st()
+	match kind:
+		"roots", "roots_taiga": _tube(bark, cut, rng, 0.75, 0.55, 0.5, Transform3D.IDENTITY, 5, 0.6)
+		"birch": _tube(bark, cut, rng, 0.8, 0.32, 0.3, Transform3D.IDENTITY, 0)
+		"mossy":
+			_tube(bark, cut, rng, 0.7, 0.45, 0.42, Transform3D.IDENTITY, 4, 0.55)
+			for k in 2: _shroom(stem, cap, rng, Vector3(0.5 + k * 0.12, 0, 0.25 - k * 0.3), 1.0 - k * 0.25, Transform3D.IDENTITY)
+		"oak": _tube(bark, cut, rng, 0.65, 0.48, 0.44, Transform3D.IDENTITY, 4)
+		"snapped":
+			_tube(bark, cut, rng, 1.05, 0.3, 0.27, Transform3D.IDENTITY, 3, 0.0, 0.28)
+			for k in 3:
+				var an := TAU * k / 3.0 + rng.randf()
+				_cone_st(cut, rng, 0.07, rng.randf_range(0.25, 0.45), 4, 2, 0.1, 0.1, Transform3D(Basis(), Vector3(cos(an) * 0.17, 0.95, sin(an) * 0.17)))
+		"spruce": _tube(bark, cut, rng, 0.7, 0.4, 0.37, Transform3D.IDENTITY, 6)
+	_meshes[key] = _wood_mesh([[bark, bark_mat(bk)], [cut, cut_mat("spruce" if bk == "spruce" else ("birch" if bk == "birch" else "oak"))],
+		[stem, spec_mat("stem", STEM)], [cap, spec_mat("shroom", SHROOM)]])
+	return _meshes[key]
+
+# ---------------------------------------------------------------- water plants
+
+const PAD := [Color(0.12, 0.3, 0.12), Color(0.2, 0.45, 0.17), Color(0.32, 0.6, 0.22), Color(0.48, 0.74, 0.3), 0]
+const PETAL := [Color(0.62, 0.3, 0.45), Color(0.86, 0.5, 0.64), Color(0.96, 0.7, 0.8), Color(1.0, 0.88, 0.92), 0]
+const WHITE_PETAL := [Color(0.7, 0.72, 0.68), Color(0.88, 0.9, 0.86), Color(0.96, 0.97, 0.94), Color(1, 1, 1), 0]
+const GOLD := [Color(0.6, 0.45, 0.1), Color(0.85, 0.68, 0.2), Color(0.96, 0.84, 0.35), Color(1.0, 0.94, 0.6), 0]
+const REED := [Color(0.22, 0.32, 0.12), Color(0.36, 0.48, 0.18), Color(0.5, 0.6, 0.25), Color(0.64, 0.72, 0.35), 0]
+const CATTAIL := [Color(0.22, 0.12, 0.06), Color(0.36, 0.2, 0.1), Color(0.47, 0.28, 0.14), Color(0.58, 0.38, 0.2), 0]
+## Seaweed: blue weed, green kelp, brown kelp.
+const WEED := {
+	"blue": [Color(0.1, 0.22, 0.4), Color(0.18, 0.38, 0.6), Color(0.3, 0.55, 0.78), Color(0.5, 0.72, 0.9), 0],
+	"green": [Color(0.1, 0.2, 0.14), Color(0.18, 0.32, 0.2), Color(0.28, 0.45, 0.27), Color(0.4, 0.58, 0.35), 0],
+	"brown": [Color(0.2, 0.15, 0.1), Color(0.33, 0.26, 0.17), Color(0.45, 0.37, 0.24), Color(0.56, 0.48, 0.32), 0],
+}
+## Coral colours, after the sprites.
+const CORAL := {
+	"purple": [Color(0.25, 0.14, 0.45), Color(0.4, 0.26, 0.68), Color(0.55, 0.42, 0.85), Color(0.72, 0.62, 0.95), 2],
+	"red": [Color(0.4, 0.1, 0.12), Color(0.62, 0.2, 0.22), Color(0.8, 0.34, 0.32), Color(0.92, 0.52, 0.48), 2],
+	"yellow": [Color(0.45, 0.36, 0.1), Color(0.7, 0.58, 0.2), Color(0.86, 0.76, 0.35), Color(0.95, 0.88, 0.55), 2],
+	"green": [Color(0.1, 0.3, 0.2), Color(0.2, 0.48, 0.32), Color(0.34, 0.64, 0.44), Color(0.52, 0.78, 0.58), 2],
+	"pink": [Color(0.5, 0.18, 0.42), Color(0.74, 0.34, 0.62), Color(0.88, 0.52, 0.78), Color(0.97, 0.72, 0.9), 2],
+	"blue": [Color(0.1, 0.25, 0.5), Color(0.2, 0.42, 0.72), Color(0.36, 0.6, 0.88), Color(0.58, 0.78, 0.96), 2],
+	"orange": [Color(0.5, 0.2, 0.08), Color(0.75, 0.36, 0.16), Color(0.9, 0.52, 0.28), Color(0.97, 0.7, 0.48), 2],
+}
+
+## A plant mesh from [[SurfaceTool, material], ...].
+static func _plant(key: String, parts: Array) -> ArrayMesh:
+	_meshes[key] = _wood_mesh(parts)
+	return _meshes[key]
+
+static func _sway_mat(key: String, sp: Array, sway: float) -> ShaderMaterial:
+	var m := spec_mat(key, sp)
+	m.set_shader_parameter("sway", sway)
+	m.set_shader_parameter("winter_snow", false)
+	return m
+
+## A flat pad: a disc with a notch, a little thick.
+static func _pad(st: SurfaceTool, rng: RandomNumberGenerator, r: float, at: Vector3, yaw: float) -> void:
+	var n := 12
+	var xf := Transform3D(Basis(Vector3.UP, yaw), at)
+	var top := Vector3(0, 0.03, 0)
+	var pts: Array = []
+	for k in n + 1:
+		var an := lerpf(0.35, TAU - 0.35, float(k) / n)
+		pts.append(Vector3(cos(an), 0, sin(an)) * r * rng.randf_range(0.95, 1.05))
+	for k in n:
+		_face(st, top, pts[k] + top, pts[k + 1] + top, Vector3(0, -1, 0), xf)
+		_face(st, pts[k], pts[k + 1], pts[k + 1] + top, Vector3(0, 0.015, 0), xf)
+		_face(st, pts[k], pts[k + 1] + top, pts[k] + top, Vector3(0, 0.015, 0), xf)
+
+## Lily pads (0 three, 1 five with a bud, 2 a big one with a white flower).
+static func lily(v: int) -> ArrayMesh:
+	var key := "lily:%d" % v
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var pad := _new_st()
+	var pet := _new_st()
+	var mid := _new_st()
+	var count: int = [3, 5, 1][v]
+	for k in count:
+		var at := Vector3.ZERO if k == 0 else Vector3(cos(k * 2.3), 0, sin(k * 2.3)) * rng.randf_range(0.45, 0.8)
+		_pad(pad, rng, (0.55 if v == 2 else rng.randf_range(0.25, 0.4)), at, rng.randf() * TAU)
+	if v >= 1:
+		var c := Vector3(0.15, 0.03, 0.1) if v == 2 else Vector3(cos(4.6), 0.03, sin(4.6)) * 0.7
+		var ring := 6 if v == 2 else 4
+		for k in ring:
+			var an := TAU * k / ring
+			var d := Vector3(cos(an), 0, sin(an))
+			var b := Basis(Vector3.UP.cross(d).normalized(), 0.75 if v == 2 else 0.35)
+			_cone_st(pet, rng, 0.07, 0.24, 4, 2, 0.05, 0.0, Transform3D(b, c + d * 0.05))
+		_cone_st(mid, rng, 0.06, 0.08, 6, 2, 0.05, 0.0, Transform3D(Basis(), c))
+	return _plant(key, [[pad, _sway_mat("pad", PAD, 0.0)], [pet, _sway_mat("whitepetal", WHITE_PETAL, 0.0)], [mid, _sway_mat("gold", GOLD, 0.0)]])
+
+## Lotus: a raised pink cup over pads (0 open, 1 half-open, 2 two flowers).
+static func lotus(v: int) -> ArrayMesh:
+	var key := "lotus:%d" % v
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var pad := _new_st()
+	var pet := _new_st()
+	var mid := _new_st()
+	_pad(pad, rng, 0.5, Vector3.ZERO, rng.randf() * TAU)
+	_pad(pad, rng, 0.35, Vector3(0.6, 0, 0.3), rng.randf() * TAU)
+	var flowers: Array = [Vector3(-0.05, 0.12, 0.0)]
+	if v == 2: flowers.append(Vector3(0.62, 0.1, 0.32))
+	for c: Vector3 in flowers:
+		var open := 0.9 if v == 0 else 0.45
+		for layer in 2:
+			var ring := 7 if layer == 0 else 5
+			for k in ring:
+				var an := TAU * k / ring + layer * 0.4
+				var d := Vector3(cos(an), 0, sin(an))
+				var b := Basis(Vector3.UP.cross(d).normalized(), open * (1.0 - layer * 0.45))
+				_cone_st(pet, rng, 0.09, 0.32 - layer * 0.06, 4, 2, 0.05, 0.0, Transform3D(b, c + d * 0.04 + Vector3(0, layer * 0.03, 0)))
+		_cone_st(mid, rng, 0.08, 0.1, 7, 2, 0.05, 0.0, Transform3D(Basis(), c + Vector3(0, 0.05, 0)))
+		_cone_st(pad, rng, 0.03, 0.14, 5, 2, 0.0, 0.0, Transform3D(Basis(), c - Vector3(0, 0.14, 0)))
+	return _plant(key, [[pad, _sway_mat("pad", PAD, 0.0)], [pet, _sway_mat("petal", PETAL, 0.0)], [mid, _sway_mat("gold", GOLD, 0.0)]])
+
+## A bunch of thin blades (reeds, sea grass), bending as they rise.
+static func _blades(st: SurfaceTool, rng: RandomNumberGenerator, n: int, h: float, w: float, spread: float, bend: float) -> void:
+	for k in n:
+		var at := Vector3(rng.randf_range(-spread, spread), 0, rng.randf_range(-spread, spread))
+		_cone_st(st, rng, w * rng.randf_range(0.8, 1.2), h * rng.randf_range(0.6, 1.1), 3, 4, 0.05, bend, Transform3D(Basis(Vector3.UP, rng.randf() * TAU), at))
+
+## Reeds with seed tips (0 a tuft, 1 tall, 2 a wide clump).
+static func reed(v: int) -> ArrayMesh:
+	var key := "reed:%d" % v
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var bl := _new_st()
+	var tip := _new_st()
+	var n: int = [9, 7, 16][v]
+	var h: float = [1.1, 1.7, 1.2][v]
+	var spread: float = [0.2, 0.15, 0.45][v]
+	_blades(bl, rng, n, h, 0.05, spread, 0.35)
+	for k in [2, 3, 4][v]:
+		var at := Vector3(rng.randf_range(-0.2, 0.2), 0, rng.randf_range(-0.2, 0.2))
+		var sh: float = h * rng.randf_range(0.9, 1.15)
+		_cone_st(bl, rng, 0.02, sh, 3, 2, 0.0, 0.05, Transform3D(Basis(), at))
+		_cone_st(tip, rng, 0.06, 0.28, 5, 3, 0.15, 0.1, Transform3D(Basis(), at + Vector3(0, sh * 0.85, 0)))
+	return _plant(key, [[bl, _sway_mat("reed", REED, 0.08)], [tip, _sway_mat("reedtip", [Color(0.4, 0.3, 0.15), Color(0.58, 0.45, 0.24), Color(0.72, 0.6, 0.35), Color(0.84, 0.74, 0.48), 0], 0.08)]])
+
+## Cattails: blades and brown heads on stalks (0 few, 1 many, 2 one tall).
+static func cattail(v: int) -> ArrayMesh:
+	var key := "cattail:%d" % v
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var bl := _new_st()
+	var hd := _new_st()
+	var nb: int = [8, 12, 5][v]
+	_blades(bl, rng, nb, 1.2, 0.06, 0.25, 0.4)
+	for k in [3, 5, 1][v]:
+		var at := Vector3(rng.randf_range(-0.22, 0.22), 0, rng.randf_range(-0.22, 0.22)) if v != 2 else Vector3.ZERO
+		var sh: float = rng.randf_range(1.2, 1.6) * (1.25 if v == 2 else 1.0)
+		_cone_st(bl, rng, 0.025, sh + 0.25, 3, 2, 0.0, 0.0, Transform3D(Basis(), at))
+		# The head: a fat brown sausage.
+		var t := Transform3D(Basis(), at + Vector3(0, sh - 0.12, 0))
+		_tube(hd, hd, rng, 0.34, 0.08, 0.08, t, 0, 0.0, 0.0, true, 6, 2)
+	return _plant(key, [[bl, _sway_mat("reed", REED, 0.08)], [hd, _sway_mat("cattail", CATTAIL, 0.08)]])
+
+## Seaweed (blue weed, green / brown kelp). 0 a short tuft, 1 tall
+## ribbons, 2 kelp to the surface (scaled by the depth when placed).
+static func seaweed(colour: String, v: int) -> ArrayMesh:
+	var key := "seaweed:%s:%d" % [colour, v]
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var st := _new_st()
+	match v:
+		0: _blades(st, rng, 10, 0.7, 0.07, 0.3, 0.3)
+		1:
+			for k in 5:
+				var at := Vector3(rng.randf_range(-0.3, 0.3), 0, rng.randf_range(-0.3, 0.3))
+				# Flat ribbon: a squashed spire.
+				_cone_st(st, rng, 0.12, rng.randf_range(1.0, 1.6), 4, 6, 0.15, 0.45, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(1.0, 1.0, 0.25)), at))
+		_:
+			for k in 3:
+				var at := Vector3(rng.randf_range(-0.2, 0.2), 0, rng.randf_range(-0.2, 0.2))
+				_cone_st(st, rng, 0.05, 1.0, 4, 6, 0.1, 0.15, Transform3D(Basis(), at))
+				for f in 5:
+					var y := 0.18 + f * 0.17
+					_cone_st(st, rng, 0.07, 0.3, 4, 2, 0.1, 0.0, Transform3D(Basis(Vector3(1, 0, 0) if f % 2 == 0 else Vector3(0, 0, 1), 0.9 * (1 if f % 2 == 0 else -1)).scaled(Vector3(1, 1, 0.3)), at + Vector3(0, y, 0)))
+	return _plant(key, [[st, _sway_mat("weed:" + colour, WEED[colour], 0.12)]])
+
+## Corals: staghorn, fan, brain, table, tube, pillar; three takes each.
+static func coral(kind: String, colour: String, v: int) -> ArrayMesh:
+	var key := "coral:%s:%s:%d" % [kind, colour, v]
+	if _meshes.has(key): return _meshes[key]
+	var rng := _rng(key)
+	var st := _new_st()
+	var m := spec_mat("coral:" + colour, CORAL[colour])
+	m.set_shader_parameter("winter_snow", false)
+	match kind:
+		"staghorn":
+			# Branches forking upward.
+			var tips: Array = [[Vector3.ZERO, Vector3.UP, 0.11, 0]]
+			while not tips.is_empty():
+				var t: Array = tips.pop_back()
+				var d: Vector3 = t[1]
+				var len := rng.randf_range(0.3, 0.45) * (1.0 + v * 0.15)
+				var b := Basis(Vector3.UP.cross(d).normalized(), Vector3.UP.angle_to(d)) if absf(d.y) < 0.999 else Basis()
+				_cone_st(st, rng, t[2], len * 1.25, 5, 2, 0.05, 0.0, Transform3D(b, t[0]))
+				if t[3] < 2 + (1 if v == 2 else 0):
+					for k in 2 + (1 if v == 1 and t[3] == 0 else 0):
+						var an := rng.randf() * TAU
+						var nd := (d + Vector3(cos(an), 0.1, sin(an)) * 0.7).normalized()
+						tips.append([t[0] + d * len, nd, t[2] * 0.75, t[3] + 1])
+		"fan":
+			for k in (1 if v < 2 else 2):
+				# A slab stood on edge: a flat fan facing the current.
+				var fb := Basis(Vector3.UP, k * 0.9 + v * 0.5) * Basis(Vector3.RIGHT, PI / 2.0) * Basis.from_scale(Vector3(1.0, 0.45, 0.85))
+				_rock_st(st, rng, 1.0 - k * 0.3, "slab", Transform3D(fb, Vector3(k * 0.3, 0.5 - k * 0.12, 0)))
+			_cone_st(st, rng, 0.06, 0.4, 5, 2, 0.0, 0.0)
+		"brain":
+			var bw: float = [0.8, 1.1, 0.6][v]
+			_rock_st(st, rng, bw, "boulder")
+			if v == 2: _rock_st(st, rng, 0.5, "boulder", Transform3D(Basis(), Vector3(0.45, 0, 0.2)))
+			m = spec_mat("brain:" + colour, CORAL[colour].slice(0, 4) + [1])
+			m.set_shader_parameter("winter_snow", false)
+		"table":
+			for k in (1 if v == 0 else 2):
+				var at := Vector3(k * 0.55, 0, k * 0.2)
+				var hh := 0.45 - k * 0.15 + v * 0.05
+				_cone_st(st, rng, 0.1, hh + 0.2, 5, 2, 0.05, 0.0, Transform3D(Basis(), at))
+				_rock_st(st, rng, 0.85 - k * 0.3, "slab", Transform3D(Basis.from_scale(Vector3(1, 0.4, 1)), at + Vector3(0, hh, 0)))
+		"tube":
+			var cut := st
+			for k in [3, 5, 4][v]:
+				var at := Vector3(rng.randf_range(-0.25, 0.25), 0, rng.randf_range(-0.25, 0.25))
+				_tube(st, cut, rng, rng.randf_range(0.35, 0.7), 0.09, 0.11, Transform3D(Basis(), at), 0, 0.6, 0.0, false, 7, 2)
+		_:
+			for k in [4, 6, 3][v]:
+				var at := Vector3(rng.randf_range(-0.3, 0.3), 0, rng.randf_range(-0.3, 0.3))
+				_tube(st, st, rng, rng.randf_range(0.4, 0.9), 0.1, 0.09, Transform3D(Basis(), at), 0, 0.0, 0.0, false, 6, 2)
+	return _plant(key, [[st, m]])

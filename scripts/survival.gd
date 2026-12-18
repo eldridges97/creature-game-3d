@@ -107,7 +107,9 @@ func act() -> void:
 	if got == "": return
 	if main.cave == null: main.save.log_event(["take", Flora.last_pos])
 	main.sfx("cut1")
-	if got.contains("tree") or got.contains("palm") or got.begins_with("bamboo") or got.contains("stump"):
+	if got.begins_with("fallen_log"):
+		give("LOG", 3)
+	elif got.contains("tree") or got.contains("palm") or got.begins_with("bamboo") or got.contains("stump"):
 		give("LOG", 1 if got.begins_with("bamboo") or got.contains("stump") else 2)
 		if rng.randf() < 0.35 and not got.contains("palm") and not got.contains("dead"): give(CraftingData.APRICORNS[rng.randi() % 7])
 	elif got in ["bush2_color", "bush_savanna1"]:

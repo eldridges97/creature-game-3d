@@ -8,7 +8,7 @@ render_mode cull_back, specular_disabled;
 uniform vec3 c_dark : source_color; uniform vec3 c_mid : source_color;
 uniform vec3 c_light : source_color; uniform vec3 c_hi : source_color;
 uniform vec3 accent : source_color;
-uniform int pattern = 0;   // 0 grain, 1 cracks, 2 holes, 3 mottling, 4 strata, 5 moss/crust
+uniform int pattern = 0;   // 0 grain, 1 cracks, 2 holes, 3 mottling, 4 strata, 5 moss/crust, 6 bark, 7 cut wood (by UV)
 uniform vec3 m_dark : source_color = vec3(0.13, 0.22, 0.13);
 uniform vec3 m_mid : source_color = vec3(0.22, 0.35, 0.18);
 uniform vec3 m_light : source_color = vec3(0.34, 0.48, 0.24);
@@ -16,6 +16,8 @@ uniform float moss_cut = 0.6;
 uniform bool crack_glow = false;   // cracks in the accent colour (magma, storm, haunted)
 uniform bool gem = false;          // crystals: no grain, a glow of their own
 uniform bool winter_snow = true;   // snow settles on top in winter
+uniform bool moss_on = false;      // moss on top over any pattern (logs, stumps)
+uniform bool bark_dash = false;    // birch: dark dashes across, not furrows
 global uniform float season;
 const vec3 SUN = vec3(-0.45, 0.8, 0.4);
 varying vec3 wn; varying vec3 lp; varying vec3 ln; varying float vseason;
@@ -34,7 +36,13 @@ vec3 vor(vec2 p) {
 	return vec3(d1, d2, id);
 }
 
+uniform float sway = 0.0;   // reeds and weed lean in the wind / current, tops only
 void vertex() {
+	if (sway > 0.0) {
+		vec3 b = MODEL_MATRIX[3].xyz;
+		VERTEX.x += sway * max(VERTEX.y, 0.0) * sin(TIME * 1.8 + b.x * 0.7 + b.z * 0.3);
+		VERTEX.z += sway * 0.5 * max(VERTEX.y, 0.0) * sin(TIME * 1.3 + b.z * 0.9);
+	}
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	lp = VERTEX * length(MODEL_MATRIX[0].xyz);   // pixel size stays the same at any scale
 	ln = NORMAL;
@@ -64,6 +72,19 @@ void fragment() {
 		float k = fract(s * 0.37);
 		if (k < 0.3) band = max(band - 1, 0); else if (k > 0.8 && band < 3) band += 1;
 	}
+	// Bark and cut wood follow the mesh's UV (around and along the trunk;
+	// across the cut face, 0 at the pith, 1 at the bark, > 2 inside a hollow).
+	vec2 pu = floor(UV * 10.67) + 0.5;
+	if (pattern == 6) {
+		if (bark_dash) {
+			if (h21(vec2(floor(pu.x / 3.0), pu.y)) > 0.88 && mod(pu.y, 2.0) < 1.0) band = -2;
+		} else {
+			float col = floor(pu.x / 2.0);
+			float seg = floor((pu.y + h21(vec2(col, 7.0)) * 20.0) / 5.0);
+			float k = h21(vec2(col, seg));
+			if (k > 0.62) band = max(band - 1, 0); else if (k < 0.12 && band < 3) band += 1;
+		}
+	}
 	vec3 c = band == -2 ? (crack_glow ? accent : mix(c_dark, accent, 0.3) * 0.7) : band < 0 ? mix(c_dark, vec3(0.0), 0.35) :
 		(band == 3 ? c_hi : (band == 2 ? c_light : (band == 1 ? c_mid : c_dark)));
 	if (pattern == 3) {
@@ -71,8 +92,18 @@ void fragment() {
 		if (v.z > 0.5 && v.x < 0.5) c = mix(c_dark, accent, 0.25) * (band >= 2 ? 1.3 : 1.0);
 		else if (v.z < 0.08 && v.x < 0.25) c = c_hi * 1.15;
 	}
+	if (pattern == 7) {
+		float r = length(UV);
+		if (r > 2.0) c = c_dark * 0.35;
+		else if (r > 0.86) c = accent;
+		else {
+			float w = r * 4.5 + (h21(floor(pu / 2.0)) - 0.5) * 0.35;
+			c = fract(w) < 0.22 ? c_mid : (r < 0.12 ? c_mid : (band >= 2 ? c_light : c_mid));
+			if (n > 0.94) c = c_dark;
+		}
+	}
 	float up = wn.y + (vor(px / 3.0).z - 0.5) * 0.5;
-	if (pattern == 5) {
+	if (pattern == 5 || moss_on) {
 		if (up > moss_cut) c = band >= 3 ? m_light : (band >= 1 ? m_mid : m_dark);
 		else if (up > moss_cut - 0.15 && vor(px / 3.0).x < 0.4) c = m_dark;
 	}

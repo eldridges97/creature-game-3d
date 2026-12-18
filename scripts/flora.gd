@@ -151,7 +151,16 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 						if rng.randf() < 0.2: c = rng.randi() % FLOWERS.size()
 						_add(spots, FLOWERS[c], p)
 					else:
-						_add(spots, r[0], p)
+						var nm := _wood_swap(String(r[0]), g, i, j, seed_value)
+						if nm.begins_with("fallen_log_"):
+							_add(spots, nm, p)   # boxed along its length when drawn
+							placed = true
+							break
+						_add(spots, nm, p)
+						if nm.begins_with("stump_") and nm != "stump_mossy1":
+							solid.append([p, "boulder_%d" % (48 if nm.begins_with("stump_roots") else 36)])
+							placed = true
+							break
 					if r[2]: solid.append([p, String(r[0])])
 					placed = true
 					break
@@ -191,7 +200,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	objects.clear()
 	shapes.clear()
 	for name in spots:
-		if Props3D.ROCKS.has(name) or name.begins_with("boulder:"):
+		if Props3D.ROCKS.has(name) or name.begins_with("boulder:") or name.begins_with("fallen_log_") or name.begins_with("stump_"):
 			count += _batch3d(parent, name, spots[name], rng, gen)
 			continue
 		var mm := _batch(parent, name, spots[name], rng)
@@ -239,9 +248,13 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		var v := int(key.get_slice(":", 0))
 		var b := key.get_slice(":", 1)
 		var mesh: Mesh
-		var m: Material
+		var m: Material = null
 		var sc := 1.0
-		if name.begins_with("boulder:"):
+		if name.begins_with("fallen_log_"):
+			mesh = Props3D.log_mesh(name.trim_prefix("fallen_log_"))
+		elif name.begins_with("stump_"):
+			mesh = Props3D.stump_mesh("mossy" if name == "stump_mossy1" else name.trim_prefix("stump_"))
+		elif name.begins_with("boulder:"):
 			var parts := name.split(":")
 			m = Props3D.biome_mat(parts[1])
 			mesh = Props3D.pebble(v) if parts[2] == "p" else Props3D.boulder(int(parts[2]), parts[1] + str(v))
@@ -253,6 +266,20 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		for p in groups[key]: xfs.append(Props3D.xf(p, sc * rng.randf_range(0.9, 1.1), rng))
 		var mm := Props3D.batch(parent, mesh, m, xfs, sc > 0.8)
 		for n in groups[key].size(): objects.append([name, groups[key][n], mm, n])
+		if name.begins_with("fallen_log_"):
+			# A box the length of the log, turned with it.
+			var body := StaticBody3D.new()
+			var lr := Props3D.log_size(name.trim_prefix("fallen_log_"))
+			for n in groups[key].size():
+				var x: Transform3D = xfs[n]
+				var cs := CollisionShape3D.new()
+				var bx := BoxShape3D.new()
+				bx.size = Vector3(lr.x, lr.y * 1.8, lr.y * 1.8)
+				cs.shape = bx
+				cs.transform = Transform3D(x.basis.orthonormalized(), x.origin + Vector3(0, lr.y * 0.9, 0))
+				body.add_child(cs)
+				shapes[groups[key][n]] = cs
+			parent.add_child(body)
 	return list.size()
 
 ## Boulders by biome: alone (small, medium or large; round, split or a
@@ -356,6 +383,26 @@ static func _cluster(biome: String, x: float, z: float, br: RandomNumberGenerato
 				for n in 4:
 					var q := Vector2(x, z) + Vector2(br.randf_range(-3.0, 3.0), br.randf_range(-3.0, 3.0))
 					if ok.call(q.x, q.y, 0.5) and free.call(q.x, q.y, 0.6): put.call("boulder:%s:%d:2.2" % [biome, br.randi() % 3], q.x, q.y, 2.2, 0.9)
+
+## As in the old game: some forest trees lie fallen (4.5%), stand as big
+## rooted stumps (1.5%) or were cut to stumps (5%), by the tree's kind.
+## Hashed from the spot, so nothing else on the island moves.
+static func _wood_swap(name: String, g: int, i: int, j: int, seed_value: int) -> String:
+	if not (name.contains("oak") or name.contains("birch") or name.contains("maple") or name.contains("spruce") or name.contains("pine") or name.contains("taiga")):
+		return name
+	var wr := float(absi(hash(Vector3i(i, j, seed_value))) % 10000) / 10000.0
+	var pick := absi(hash(Vector3i(j, i, seed_value + 7))) % 4
+	var kind := "birch" if name.contains("birch") else ("spruce" if name.contains("spruce") or name.contains("pine") or name.contains("taiga") else "oak")
+	if wr < 0.045:
+		if kind == "birch": return "fallen_log_birch"
+		if kind == "spruce": return "fallen_log_taiga"
+		return "fallen_log_" + ["oak", "mossy_hollow", "long", "broken"][pick]
+	if wr < 0.06: return "stump_roots_taiga" if g == G.TAIGA or kind == "spruce" else "stump_roots"
+	if wr < 0.11:
+		if kind == "spruce": return "stump_spruce" if pick < 3 else "stump_snapped"
+		if kind == "birch": return "stump_birch"
+		return "stump_" + ["oak", "mossy", "snapped", "oak"][pick]
+	return name
 
 static var _solid_cache := {}
 
