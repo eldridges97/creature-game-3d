@@ -233,24 +233,37 @@ func _ready() -> void:
 		return
 	_title()
 
-## The main menu over a still picture until a world is picked.
+const TITLE_TYPES := ["classic", "jungle", "lakeland", "frozen", "volcanic", "archipelago", "karst", "fjordland", "isles", "atoll", "desert"]
+
+## The main menu over a live island: a random one builds behind the still
+## picture, which fades out once it's ready; the camera circles slowly.
 func _title() -> void:
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	title = TitleMenu.new()
 	add_child(title)
+	WorldSettings.use({})
+	world_seed = randi() % 100000
+	home_type = TITLE_TYPES[randi() % TITLE_TYPES.size()]
+	var start_time := clock.time
+	clock.time = float(randi() % 48) + randf_range(0.3, 0.62)   # a random season, by day
+	_title_hud(false)
+	_start("")
 	title.play.connect(func(i: int):
 		SaveGame.slot = i
 		var d := save.load_data()
 		if d.is_empty():
 			title.show_page("slots")
 			return
+		await _title_idle()
 		_close_title()
 		save.restore(d)
 		_start("", d.pos))
 	title.new_world.connect(func(i: int, settings: Dictionary, sd: int):
 		SaveGame.slot = i
 		SaveGame.wipe(i)
+		await _title_idle()
 		_close_title()
+		clock.time = start_time
 		WorldSettings.use(settings)
 		world_seed = sd
 		home_type = String(settings.get("first_type", ""))
@@ -273,6 +286,18 @@ func _title() -> void:
 func _close_title() -> void:
 	title.queue_free()
 	title = null
+	_title_hud(true)
+	zoom = float(Options.get_value("zoom"))
+	cam_yaw_to = 0.0
+
+## Waits for the title island to finish building before swapping worlds.
+func _title_idle() -> void:
+	while task_id >= 0 or build_pending > 0: await get_tree().process_frame
+
+func _title_hud(on: bool) -> void:
+	ui_layer.visible = on
+	pad.get_parent().visible = on
+	player.visible = on
 
 ## Loading screen: dark cover, a line of text and a progress bar.
 func _build_loading() -> void:
@@ -571,6 +596,7 @@ func _process(delta: float) -> void:
 		# A controller's right stick turns it too.
 		var rx := Input.get_joy_axis(0, JOY_AXIS_RIGHT_X)
 		if absf(rx) > 0.2 and cave == null and not menu.is_open and not battle.box.visible: cam_yaw_to -= rx * delta * 2.5
+		if title != null: cam_yaw_to += delta * 0.06   # the title's slow circle
 		var want := 0.0 if cave != null else cam_yaw_to
 		cam_yaw = lerp_angle(cam_yaw, want, 1.0 - exp(-delta * 14.0))
 		MonActor.cam_yaw = cam_yaw
@@ -740,6 +766,10 @@ func _build_world() -> void:
 	player.velocity = Vector3.ZERO
 
 	player.process_mode = Node.PROCESS_MODE_INHERIT
+	if title != null:
+		player.process_mode = Node.PROCESS_MODE_DISABLED
+		_set_zoom(2.2)
+		title.reveal()
 	status.text = ""
 	build_ms = Time.get_ticks_msec() - t0
 	print("Island %s seed %d: gen %d ms, build %d ms" % [gen.type, seed_value, gen_ms, build_ms])

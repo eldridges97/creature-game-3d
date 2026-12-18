@@ -29,20 +29,36 @@ var type_checks := {}
 var first_pick: OptionButton
 var note: Label
 var armed := -1                  # slot whose Delete was pressed once
+var still: TextureRect           # the picture shown until the live island is built
 
 func _ready() -> void:
 	layer = 30
-	var bg := TextureRect.new()
-	if ResourceLoader.exists(BG): bg.texture = load(BG)
-	bg.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-	var shade := ColorRect.new()
-	shade.color = Color(0.04, 0.06, 0.1, 0.35)
+	still = TextureRect.new()
+	if ResourceLoader.exists(BG): still.texture = load(BG)
+	still.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	still.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	still.set_anchors_preset(Control.PRESET_FULL_RECT)
+	still.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(still)
+	# Darker on the left, where the buttons sit.
+	var g := Gradient.new()
+	g.set_color(0, Color(0.03, 0.05, 0.09, 0.62))
+	g.set_color(1, Color(0.03, 0.05, 0.09, 0.12))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.width = 64
+	gt.height = 4
+	var shade := TextureRect.new()
+	shade.texture = gt
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(shade)
 	show_page("main")
+
+## The live island is ready: fade the still picture away.
+func reveal() -> void:
+	create_tween().tween_property(still, "modulate:a", 0.0, 1.5)
 
 # ---------------------------------------------------------------- bits
 
