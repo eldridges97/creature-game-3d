@@ -976,12 +976,35 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 		fall_runs.append([fa, fb])
 		for z in range(fa + 1, fb):
 			s[z] = s[fa] - (s[fa] - s[fb]) * fall_v(float(z - fa) / (fb - fa))
+	# Off a sea cliff: the river keeps the cliff top to its very edge and
+	# pours down the open face (cut into the cliff, it fell inside a slot
+	# where it couldn't be seen). The face itself isn't cut.
+	var sea_fall := Vector2i(-1, -1)
+	var last := cells[cells.size() - 1]
+	if not fall_runs.is_empty() and (heights[last] < 0.0 or water_kind[last] == 1):
+		# The run that reaches the end and starts highest (runs can overlap).
+		var fa: int = fall_runs[fall_runs.size() - 1][0]
+		var fb: int = fall_runs[fall_runs.size() - 1][1]
+		for fr2 in fall_runs:
+			if fr2[1] >= s.size() - 6 and fr2[0] < fa: fa = fr2[0]
+		if fb >= s.size() - 6:
+			var top := s[fa]
+			var edge := fa
+			for z in range(fa, fb):
+				if _sample(heights, pts[z]) >= top - 0.4: edge = z
+			for z in range(fa, edge + 1): s[z] = top
+			fb = mini(fb, s.size() - 1)
+			for z in range(edge + 1, fb):
+				s[z] = top - (top - s[fb]) * fall_v(float(z - edge) / maxf(fb - edge, 1))
+			fall_runs[fall_runs.size() - 1] = [edge, fb]
+			sea_fall = Vector2i(edge, fb)
 	var id := body_swamp.size()
 	body_swamp.append(false)
 	river_count += 1
 	# Channel: cells nearest each point take its level.
 	var best := {}
 	for q in pts.size():
+		if q > sea_fall.x and sea_fall.x >= 0: break   # the face stays rock
 		var p := pts[q]
 		var w := ws[q]
 		for j in range(int(p.y - w) - 1, int(p.y + w) + 2):
@@ -999,6 +1022,7 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 	var bank := {}
 	var bank_hi := {}
 	for q in range(0, pts.size(), 2):
+		if q > sea_fall.x and sea_fall.x >= 0: break
 		var p := pts[q]
 		var w := ws[q]
 		for j in range(int(p.y - w) - 5, int(p.y + w) + 6):
