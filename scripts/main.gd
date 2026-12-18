@@ -1595,7 +1595,7 @@ func _shot_run() -> void:
 			player.global_position += Vector3(0, 0, -float(OS.get_environment("PW3D_IN")) if OS.get_environment("PW3D_IN") != "" else -5.0)
 			print("INCAVE kind ", cave.kind)
 			if OS.get_environment("PW3D_PED") != "" and cave.pedestal != Vector3.ZERO:
-				player.global_position = cave.pedestal + Vector3(0, 0.3, 2.6)
+				player.global_position = cave.pedestal + Vector3(0, 0.3, 4.2)
 				cam_focus = player.global_position
 				camera.global_position = cam_focus + cam_off()
 				for f in 20: await get_tree().process_frame

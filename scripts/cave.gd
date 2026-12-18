@@ -60,7 +60,9 @@ var entry: Vector3      # where you appear
 var exit_z: float       # walk below this and you leave (inside the lit exit tile; the wall row behind it stops the player at H - 1.3)
 var open_cells: PackedByteArray
 var pedestal := Vector3.ZERO
-const PED_SCALE := 0.6
+const PED_SCALE := 1.0
+const PED_ROOM := 5.5   # radius of the pedestal chamber, cells
+var ped_cell := -1
 
 func blocked(x: float, z: float) -> bool:
 	var i := floori(x - ORIGIN.x)
@@ -127,6 +129,30 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 	height.resize(W * H)
 	for k in W * H:
 		if dist[k] < 0: open[k] = 0
+	# The Regi pedestal's own round chamber, carved at the far end (pulled
+	# in from the edge if need be, a short passage back to the far cell).
+	ped_cell = -1
+	if depth == 0 and kind < KIND.ICE:
+		var fc := Vector2(far % W, far / W)
+		var c := Vector2(clampf(fc.x, PED_ROOM + 3, W - PED_ROOM - 4), clampf(fc.y, PED_ROOM + 3, H - PED_ROOM - 10))
+		var rn := rng.randf() * 10.0
+		for j in range(int(c.y - PED_ROOM - 2), int(c.y + PED_ROOM + 3)):
+			for i in range(int(c.x - PED_ROOM - 2), int(c.x + PED_ROOM + 3)):
+				var v := Vector2(i + 0.5, j + 0.5) - c
+				if v.length() < PED_ROOM + 0.4 * sin(v.angle() * 5.0 + rn):
+					var k := j * W + i
+					open[k] = 1
+					if dist[k] < 0: dist[k] = dist[far]
+		if c.distance_to(fc) > 1.0:
+			var p := fc
+			while p.distance_to(c) > 0.7:
+				p = p.move_toward(c, 0.5)
+				for dj in range(-1, 2):
+					for di in range(-1, 2):
+						var k := (int(p.y) + dj) * W + int(p.x) + di
+						open[k] = 1
+						if dist[k] < 0: dist[k] = dist[far]
+		ped_cell = int(c.y) * W + int(c.x)
 	# Sea caves: pools of sea water in the wide parts, never on the way
 	# from the first exit to the far end or to another exit.
 	pools.resize(W * H)
@@ -152,6 +178,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 			for i in range(2, W - 2):
 				var k := j * W + i
 				if open[k] == 0 or keep.has(k) or pn.get_noise_2d(i, j) < 0.1: continue
+				if ped_cell >= 0 and Vector2(i, j).distance_to(Vector2(ped_cell % W, ped_cell / W)) < PED_ROOM + 2.0: continue
 				var wide := true
 				for dj in range(-1, 2):
 					for di in range(-1, 2):
@@ -432,8 +459,9 @@ func _props3d(name: String, list: Array, rng: RandomNumberGenerator) -> bool:
 		elif name.begins_with("cave_crystal"):
 			var col: Color = Props3D.GEMS.get(name.trim_prefix("cave_crystal_"), Color(0.8, 0.5, 1))
 			var parts: Array = Props3D.crystal(v)
-			if parts[0] != null: add.call(parts[0], stone, x)
-			add.call(parts[1], Props3D.gem_mat(col), x)
+			var cx := Transform3D(x.basis.scaled(Vector3(0.8, 0.5, 0.8)), x.origin)
+			if parts[0] != null: add.call(parts[0], stone, cx)
+			add.call(parts[1], Props3D.gem_mat(col), cx)
 			gem_glow = true
 		elif name == "cave1_regipedistal1":
 			# One of three designs per cave, stone and glow by cave kind.
@@ -687,7 +715,7 @@ func _rock_layout(rng: RandomNumberGenerator, exit_count: int) -> PackedByteArra
 	var ex := exits[0]
 	for x in exits:
 		for j in range(H - 8, H - 1):
-			for i in range(x - 1, x + 1):
+			for i in range(x - 2, x + 2):
 				open[j * W + i] = 1
 	# Chambers here and there, joined by winding tunnels: each exit to its
 	# nearest chamber, then on from chamber to chamber, a loop or two, and
@@ -701,7 +729,7 @@ func _rock_layout(rng: RandomNumberGenerator, exit_count: int) -> PackedByteArra
 			if o.distance_to(c) < 14.0: ok = false
 		if ok: rooms.append(c)
 	for c in rooms:
-		var rad := rng.randf_range(2.5, 4.8)
+		var rad := rng.randf_range(3.2, 5.6)
 		var rn := rng.randf() * 10.0
 		for j in range(int(c.y - rad - 2), int(c.y + rad + 3)):
 			for i in range(int(c.x - rad - 2), int(c.x + rad + 3)):
@@ -908,8 +936,8 @@ func _tunnel(open: PackedByteArray, a: Vector2, b: Vector2, rng: RandomNumberGen
 		head = lerp_angle(head, want, pull) + sin(step * 0.18 + wob) * 0.22 + rng.randf_range(-0.25, 0.25)
 		p += Vector2.from_angle(head)
 		p.x = clampf(p.x, 2, W - 3); p.y = clampf(p.y, 2, H - 3)
-		for dj in range(-1, 2 if wide else 1):
-			for di in range(-1, 2 if wide else 1):
+		for dj in range(-1, 3 if wide else 2):
+			for di in range(-1, 3 if wide else 2):
 				var q := (int(p.y) + dj) * W + int(p.x) + di
 				if q >= 0 and q < W * H: open[q] = 1
 
@@ -1029,6 +1057,7 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		var p := Vector3(k % W + 0.5 + rng.randf_range(-0.2, 0.2), 0, k / W + 0.5 + rng.randf_range(-0.2, 0.2))
 		if down_kind > 0 and p.distance_to(down - ORIGIN) < 2.4: continue
 		if depth > 0 and p.distance_to(up - ORIGIN) < 2.4: continue
+		if ped_cell >= 0 and Vector2(p.x, p.z).distance_to(Vector2(ped_cell % W + 0.5, ped_cell / W + 0.5)) < PED_ROOM + 0.5: continue
 		var deep := dist[k] > far * 0.6 or kind == KIND.CRYSTAL
 		var r := rng.randf()
 		var name := ""
@@ -1066,8 +1095,14 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 		# Solid in every cave (bird caves keep decor out of their rooms).
 		if name != "cave_rocks1": solid.append([p, "cave:" + name])
 	# The Regi pedestal at the far end (top floor only).
-	if depth == 0 and kind < KIND.ICE:
-		pedestal = ORIGIN + Vector3(far_cell % W + 0.5, 0, far_cell / W + 0.5)
+	if ped_cell >= 0:
+		pedestal = ORIGIN + Vector3(ped_cell % W + 0.5, 0, ped_cell / W + 0.5)
+		var pl := OmniLight3D.new()
+		pl.light_color = Landmarks3D.PED_GLOW[clampi(kind, 0, 3)]
+		pl.omni_range = PED_ROOM + 2.0
+		pl.light_energy = 1.3
+		pl.position = pedestal - ORIGIN + Vector3(0, 2.2, 0)
+		root.add_child(pl)
 		spots["cave1_regipedistal1"] = [pedestal - ORIGIN]
 	# Ladders: down into the pit, and up from the lower floor.
 	if down_kind == 1: spots["cave_ladder1"] = [down - ORIGIN + Vector3(0, -1.3, 0)]
