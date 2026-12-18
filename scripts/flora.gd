@@ -185,10 +185,15 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			var rp := Vector3(q.x, y, q.y)
 			_add(spots, rock, rp)
 			solid.append([rp, rock])
+	var big: Array = []   # [position, radius, height] for large boulders (not gathered)
+	_boulders(gen, seed_value, spots, solid, big)
 	var count := 0
 	objects.clear()
 	shapes.clear()
 	for name in spots:
+		if Props3D.ROCKS.has(name) or name.begins_with("boulder:"):
+			count += _batch3d(parent, name, spots[name], rng, gen)
+			continue
 		var mm := _batch(parent, name, spots[name], rng)
 		for n in spots[name].size(): objects.append([name, spots[name][n], mm, n])
 		count += spots[name].size()
@@ -203,14 +208,165 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 		cs.position += p
 		body.add_child(cs)
 		shapes[p] = cs
+	for b in big:
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = b[1]
+		cyl.height = b[2]
+		cs.shape = cyl
+		cs.position = b[0] + Vector3(0, b[2] * 0.5, 0)
+		body.add_child(cs)
 	parent.add_child(body)
 	return count
+
+## Rocks and boulders in 3D: three shapes per kind, picked by place;
+## each still an object (gathered like the sprites). Boulder spot names are
+## "boulder:<biome>:<shape>:<scale>".
+static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator, gen: IslandGen) -> int:
+	# Grouped by shape (from place) and, for rocks, the stone of the ground
+	# they sit on.
+	var groups := {}
+	for p: Vector3 in list:
+		var v := absi(int(p.x * 3.0) * 7 + int(p.z * 3.0) * 13) % 3
+		var b := ""
+		if not name.begins_with("boulder:"):
+			var gi := clampi(int(p.z), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(p.x), 0, IslandGen.SIZE - 1)
+			b = Props3D.biome_of(gen.ground_id[gi])
+		var key := "%d:%s" % [v, b]
+		if not groups.has(key): groups[key] = []
+		groups[key].append(p)
+	for key: String in groups:
+		var v := int(key.get_slice(":", 0))
+		var b := key.get_slice(":", 1)
+		var mesh: Mesh
+		var m: Material
+		var sc := 1.0
+		if name.begins_with("boulder:"):
+			var parts := name.split(":")
+			m = Props3D.biome_mat(parts[1])
+			mesh = Props3D.pebble(v) if parts[2] == "p" else Props3D.boulder(int(parts[2]), parts[1] + str(v))
+			sc = float(parts[3])
+		else:
+			mesh = Props3D.rock(name, v)
+			m = Props3D.biome_mat(b) if b != "" else Props3D.rock_mat(name)
+		var xfs: Array = []
+		for p in groups[key]: xfs.append(Props3D.xf(p, sc * rng.randf_range(0.9, 1.1), rng))
+		var mm := Props3D.batch(parent, mesh, m, xfs, sc > 0.8)
+		for n in groups[key].size(): objects.append([name, groups[key][n], mm, n])
+	return list.size()
+
+## Boulders by biome: alone (small, medium or large; round, split or a
+## tor) or in clusters with pebbles of the same stone. Own random stream,
+## so the rest of the island's layout (and saved gathering) is unchanged.
+static func _boulders(gen: IslandGen, seed_value: int, spots: Dictionary, solid: Array, big: Array) -> void:
+	var s := IslandGen.SIZE
+	var br := RandomNumberGenerator.new()
+	br.seed = seed_value * 31 + 4441
+	var taken := {}
+	for sp in solid: taken[Vector2i(int(sp[0].x), int(sp[0].z))] = true
+	var free := func(x: float, z: float, r: float) -> bool:
+		for dz in range(-ceili(r), ceili(r) + 1):
+			for dx in range(-ceili(r), ceili(r) + 1):
+				if taken.has(Vector2i(int(x) + dx, int(z) + dz)): return false
+		return true
+	var ok := func(x: float, z: float, r: float) -> bool:
+		if x < 3 or z < 3 or x > s - 3 or z > s - 3: return false
+		if gen.water_depth(x, z) > 0.0 or gen.wet_at(x, z) or gen.near_cave(int(x), int(z)): return false
+		var y := gen.height_at(x, z)
+		for d in [Vector2(r, 0), Vector2(-r, 0), Vector2(0, r), Vector2(0, -r)]:
+			if absf(gen.height_at(x + d.x, z + d.y) - y) > 0.35 + r * 0.25: return false
+		return true
+	var put := func(name: String, x: float, z: float, scale: float, solid_r: float) -> void:
+		var p := Vector3(x, gen.height_at(x, z) - scale * 0.06, z)
+		if not spots.has(name): spots[name] = []
+		spots[name].append(p)
+		if solid_r <= 0.0: return
+		if scale >= 3.0:
+			big.append([p, solid_r, scale * 0.75])
+		else:
+			var r := solid_r
+			solid.append([p, "boulder_%d" % int(r * 100.0)])
+		taken[Vector2i(int(x), int(z))] = true
+	for j in range(3, s - 3, 2):
+		for i in range(3, s - 3, 2):
+			var k := j * s + i
+			if gen.water_kind[k] != 0: continue
+			var biome := Props3D.biome_of(gen.ground_id[k])
+			if biome == "": continue
+			if gen.zone[k] == IslandGen.ZONE.SPIRE: continue
+			var roll := br.randf()
+			var x := i + br.randf_range(0.2, 1.8)
+			var z := j + br.randf_range(0.2, 1.8)
+			if roll < 0.006:
+				# A lone boulder.
+				var sz: float = [1.4, 2.2, 3.2][br.randi() % 3]
+				var shape := br.randi() % 3
+				if not ok.call(x, z, sz * 0.5) or not free.call(x, z, sz * 0.5 + 0.5): continue
+				put.call("boulder:%s:%d:%.1f" % [biome, shape, sz], x, z, sz, sz * 0.42)
+			elif roll < 0.0075:
+				_cluster(biome, x, z, br, ok, free, put)
+
+## Boulder and rock combos: split and tor boulders with pebbles of the
+## first kind around them, laid out by biome.
+static func _cluster(biome: String, x: float, z: float, br: RandomNumberGenerator, ok: Callable, free: Callable, put: Callable) -> void:
+	if not ok.call(x, z, 2.2) or not free.call(x, z, 3.5): return
+	var peb := func(px: float, pz: float, sc: float):
+		put.call("boulder:%s:p:%.2f" % [biome, sc], px, pz, sc, 0.0)
+	var a := br.randf() * TAU
+	var dir := Vector2(cos(a), sin(a))
+	match biome:
+		"Desert", "Badlands", "Alpine", "Savanna":
+			# Scree: a big split boulder trailing smaller ones downhill.
+			put.call("boulder:%s:1:3.2" % biome, x, z, 3.2, 1.3)
+			for n in 7:
+				var q := Vector2(x, z) + dir * (2.0 + n * 0.6) + Vector2(-dir.y, dir.x) * br.randf_range(-0.5, 0.5)
+				if n < 2 and ok.call(q.x, q.y, 0.4): put.call("boulder:%s:0:1.4" % biome, q.x, q.y, 1.4, 0.55)
+				elif ok.call(q.x, q.y, 0.2): peb.call(q.x, q.y, br.randf_range(0.35, 0.7) * (1.0 - n * 0.08))
+		"Volcanic", "Haunted":
+			# A tor with fallen slabs and rubble at its foot.
+			put.call("boulder:%s:2:3.2" % biome, x, z, 3.2, 1.3)
+			for n in 2:
+				var q := Vector2(x, z) + Vector2.from_angle(a + n * 2.2) * 2.4
+				if ok.call(q.x, q.y, 0.5): put.call("boulder:%s:1:1.4" % biome, q.x, q.y, 1.4, 0.55)
+			for n in 6:
+				var q := Vector2(x, z) + Vector2.from_angle(br.randf() * TAU) * br.randf_range(1.9, 3.2)
+				if ok.call(q.x, q.y, 0.2): peb.call(q.x, q.y, br.randf_range(0.3, 0.6))
+		"Beach", "Salt", "Snow":
+			# A leaning pair with small stones between.
+			put.call("boulder:%s:0:2.2" % biome, x, z, 2.2, 0.9)
+			var q := Vector2(x, z) + dir * 2.3
+			if ok.call(q.x, q.y, 0.6): put.call("boulder:%s:2:2.2" % biome, q.x, q.y, 2.2, 0.9)
+			for n in 4:
+				var m := Vector2(x, z) + dir * br.randf_range(0.5, 1.0) + Vector2(-dir.y, dir.x) * br.randf_range(-0.9, 0.9)
+				if ok.call(m.x, m.y, 0.2): peb.call(m.x, m.y, br.randf_range(0.3, 0.5))
+		"Swamp":
+			# Half-sunk boulders, a few, low in the mud.
+			for n in 3:
+				var q := Vector2(x, z) + Vector2.from_angle(a + n * 2.1) * br.randf_range(1.0, 2.2)
+				if ok.call(q.x, q.y, 0.5): put.call("boulder:%s:%d:2.2" % [biome, n % 2], q.x, q.y - 0.0, 2.2, 0.85)
+		_:
+			# A ring of pebbles round one big boulder (Meadow, Forest), or
+			# a field of medium ones.
+			if br.randf() < 0.5:
+				put.call("boulder:%s:%d:3.2" % [biome, br.randi() % 3], x, z, 3.2, 1.3)
+				for n in 8:
+					var q := Vector2(x, z) + Vector2.from_angle(n * TAU / 8.0 + br.randf_range(-0.3, 0.3)) * br.randf_range(2.2, 2.8)
+					if ok.call(q.x, q.y, 0.2): peb.call(q.x, q.y, br.randf_range(0.3, 0.55))
+			else:
+				for n in 4:
+					var q := Vector2(x, z) + Vector2(br.randf_range(-3.0, 3.0), br.randf_range(-3.0, 3.0))
+					if ok.call(q.x, q.y, 0.5) and free.call(q.x, q.y, 0.6): put.call("boulder:%s:%d:2.2" % [biome, br.randi() % 3], q.x, q.y, 2.2, 0.9)
 
 static var _solid_cache := {}
 
 ## A collider sized to the sprite: trees block at the trunk only, rocks and
 ## bushes about as wide as they're drawn, as tall as they stand.
 static func _solid_shape(name: String) -> CollisionShape3D:
+	if not _solid_cache.has(name) and name.begins_with("boulder_"):
+		var cyl := CylinderShape3D.new()
+		cyl.radius = float(name.trim_prefix("boulder_")) / 100.0
+		cyl.height = cyl.radius * 2.2
+		_solid_cache[name] = cyl
 	if not _solid_cache.has(name):
 		var path := "res://assets/cave/%s.png" % name.trim_prefix("cave:") if name.begins_with("cave:") else "res://assets/flora/%s.png" % name
 		var tex: Texture2D = load(path)

@@ -95,10 +95,14 @@ func route_at(z: float) -> String:
 func in_cave(x: float, z: float) -> bool:
 	return absf(x - ORIGIN.x - W * 0.5) <= W * 0.5 and absf(z - ORIGIN.z - H * 0.5) <= H * 0.5
 
+var heights := PackedFloat32Array()
+var icy := false    # ice walls: icicles, ice spires, frozen rocks
+
 func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, floor_depth := 0) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value
 	kind = new_kind
+	icy = kind == KIND.ICE or strip == 3
 	depth = floor_depth
 	if depth > 0: exit_count = 1
 	var open := _ice_layout(rng) if kind >= KIND.ICE else _rock_layout(rng, exit_count)
@@ -189,6 +193,7 @@ func _init(seed_value: int, strip: int, new_kind := KIND.ROCK, exit_count := 1, 
 	root.add_child(_mesh(open, height, strip, ex, rng))
 	if depth == 0: _exit_light()
 	root.add_child(_bodies(open, height))
+	heights = height
 	_decor(open, dist, dist[far], rng, far)
 	if kind == KIND.STORM or kind == KIND.MAGMA: _bird_props()
 	entry = entry_for(0)
@@ -375,18 +380,81 @@ func _cell_body() -> StaticBody3D:
 	body.add_child(cs)
 	return body
 
+## A pushable boulder: round, a cell wide, in this cave's own stone.
 func _boulder(c: Vector2i) -> Node3D:
-	var sp := Sprite3D.new()
-	sp.texture = load("res://assets/cave/cave_boulder1.png")
-	sp.pixel_size = Flora.PX
-	sp.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
-	sp.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	sp.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
-	sp.offset = Vector2(0, sp.texture.get_height() * 0.5)
-	sp.position = Vector3(c.x + 0.5, 0, c.y + 0.5)
-	sp.add_child(_cell_body())
-	root.add_child(sp)
-	return sp
+	var node := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = Props3D.push_boulder(absi(c.x * 7 + c.y * 13) % 3)
+	mi.material_override = Props3D.cave_mat(kind)
+	mi.scale = Vector3.ONE * 1.3   # the look only; the body stays one cell
+	mi.rotation.y = float(absi(c.x * 31 + c.y * 17) % 628) / 100.0
+	node.add_child(mi)
+	node.position = Vector3(c.x + 0.5, 0, c.y + 0.5)
+	node.add_child(_cell_body())
+	root.add_child(node)
+	return node
+
+## Cave decor in 3D (true), or false to leave it a sprite (ladders, the
+## pedestal). Three takes of each, picked by place; ice caves swap in ice,
+## sea caves moss.
+func _props3d(name: String, list: Array, rng: RandomNumberGenerator) -> bool:
+	var by: Dictionary = {}   # [mesh, material] -> transforms
+	var add := func(mesh: Mesh, m: Material, x: Transform3D):
+		var key := [mesh, m]
+		if not by.has(key): by[key] = []
+		by[key].append(x)
+	var stone := Props3D.cave_mat(kind)
+	var gem_glow := false
+	for p: Vector3 in list:
+		var v := absi(int(p.x * 7.0) * 31 + int(p.z * 7.0) * 17) % 3
+		var x := Props3D.xf(p, 1.0, rng)
+		if name == "rock_ice2":
+			for part in Props3D.ice_rock(v): add.call(part[0], Props3D.named_mat(part[1]), Props3D.xf(p, 0.95, rng))
+		elif name.begins_with("cave_boulder"):
+			if icy:
+				for part in Props3D.ice_rock(v): add.call(part[0], Props3D.named_mat(part[1]), Props3D.xf(p, 1.0, rng))
+			else:
+				add.call(Props3D.boulder(v, "cave"), Props3D.named_mat("mossy") if kind == KIND.SEA else stone, Props3D.xf(p, rng.randf_range(1.4, 1.7), rng))
+		elif name == "cave_rocks1":
+			for k in 3:
+				var q := p + Vector3(rng.randf_range(-0.4, 0.4), 0, rng.randf_range(-0.4, 0.4))
+				add.call(Props3D.pebble(k), Props3D.named_mat("mossy") if kind == KIND.SEA else stone, Props3D.xf(q, rng.randf_range(0.3, 0.5), rng))
+		elif name.begins_with("cave_stalagmite"):
+			if icy: add.call(Props3D.ice_spire(v % 2), Props3D.named_mat("ice"), x)
+			elif kind == KIND.SEA: add.call(Props3D.stalagmite(v, true), Props3D.named_mat("mossy"), Props3D.xf(p, 1.3, rng))
+			else: add.call(Props3D.stalagmite(v), Props3D.spec_mat("stalagmite", Props3D.sprite_spec("res://assets/cave/cave_stalagmite1.png", 4)), Props3D.xf(p, 1.15, rng))
+		elif name == "cave_spike1":
+			if icy: add.call(Props3D.ice_spire(1), Props3D.named_mat("ice"), x)
+			else: add.call(Props3D.spike(v), Props3D.spec_mat("spike", Props3D.sprite_spec("res://assets/cave/cave_spike1.png", 1)), x)
+		elif name.begins_with("cave_crystal"):
+			var col: Color = Props3D.GEMS.get(name.trim_prefix("cave_crystal_"), Color(0.8, 0.5, 1))
+			var parts: Array = Props3D.crystal(v)
+			if parts[0] != null: add.call(parts[0], stone, x)
+			add.call(parts[1], Props3D.gem_mat(col), x)
+			gem_glow = true
+		else:
+			return false
+	for key in by:
+		Props3D.batch(root, key[0], key[1], by[key])
+	return true
+
+## Stalactites (icicles in ice caves) off the tops of walls that face the
+## camera: a wall cell with open floor just south of it.
+func _hanging(open: PackedByteArray, height: PackedFloat32Array, rng: RandomNumberGenerator) -> void:
+	var xfs: Array = []
+	for k in W * (H - 1):
+		if open[k] == 1 or open[k + W] == 0: continue
+		var i := k % W
+		var j := k / W
+		if height[k] < WALL - 0.1: continue
+		if rng.randf() > (0.22 if icy else 0.12): continue
+		var v := rng.randi() % 3
+		var p := Vector3(i + rng.randf_range(0.2, 0.8), WALL - 0.15, j + 1.0 + 0.12)
+		xfs.append([v, Transform3D(Basis(Vector3.UP, rng.randf_range(-0.3, 0.3)).scaled(Vector3.ONE * rng.randf_range(0.6, 1.0)), p)])
+	var m := Props3D.named_mat("ice") if icy else Props3D.cave_mat(kind)
+	for v in 3:
+		var list: Array = xfs.filter(func(e): return e[0] == v).map(func(e): return e[1])
+		if not list.is_empty(): Props3D.batch(root, Props3D.hanging(v, icy), m, list, false)
 
 ## Storm bands: faint when quiet, brighter as they charge, a flickering
 ## white-yellow strike.
@@ -989,7 +1057,9 @@ func _decor(open: PackedByteArray, dist: PackedInt32Array, far: int, rng: Random
 	if down_kind == 1: spots["cave_ladder1"] = [down - ORIGIN + Vector3(0, -1.3, 0)]
 	if depth > 0: spots["cave_ladder1"] = [up - ORIGIN]
 	for name in spots:
-		Flora._batch(root, name if name.begins_with("rock_") else "cave:" + name, spots[name], rng)
+		if not _props3d(name, spots[name], rng):
+			Flora._batch(root, name if name.begins_with("rock_") else "cave:" + name, spots[name], rng)
+	_hanging(open, heights, rng)
 	var body := StaticBody3D.new()
 	for sp in solid:
 		var cs := Flora._solid_shape(String(sp[1]))

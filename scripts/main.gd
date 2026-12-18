@@ -1480,6 +1480,27 @@ func _shot_run() -> void:
 				player.global_position = Vector3(nn.x, gen.height_at(nn.x, nn.y) + 0.2, nn.y)
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()
+		# Inside cave n, a few steps in, for prop checks.
+		if OS.get_environment("PW3D_INCAVE") != "":
+			_enter_cave(int(OS.get_environment("PW3D_INCAVE")) % gen.caves.size())
+			for f in 10: await get_tree().process_frame
+			player.global_position += Vector3(0, 0, -float(OS.get_environment("PW3D_IN")) if OS.get_environment("PW3D_IN") != "" else -5.0)
+			print("INCAVE kind ", cave.kind)
+			cam_focus = player.global_position
+			camera.global_position = cam_focus + cam_off()
+		# Stand near the nth object whose name has PW3D_NEAR in it (prop checks).
+		if OS.get_environment("PW3D_NEAR") != "":
+			var want := OS.get_environment("PW3D_NEAR")
+			var nth := int(OS.get_environment("PW3D_NTH")) if OS.get_environment("PW3D_NTH") != "" else 0
+			var found: Array = Flora.objects.filter(func(o): return String(o[0]).contains(want))
+			print("NEAR ", want, " count ", found.size())
+			if not found.is_empty():
+				var o: Array = found[nth % found.size()]
+				var q: Vector3 = o[1] + Vector3(0, 0, 3.5)
+				player.global_position = Vector3(q.x, gen.height_at(q.x, q.z) + 0.2, q.z)
+				print("NEAR at ", o[0], " ", o[1])
+				cam_focus = player.global_position
+				camera.global_position = cam_focus + cam_off()
 		if OS.get_environment("PW3D_FLYER") != "":
 			player.take_off(OS.get_environment("PW3D_FLYER"))
 			player.face_dir = Vector2(float(OS.get_environment("PW3D_FX")) if OS.get_environment("PW3D_FX") != "" else 0.0, 1.0)
