@@ -156,6 +156,7 @@ static func tuft(rng: RandomNumberGenerator, v: int) -> ArrayMesh:
 static func flowers(rng: RandomNumberGenerator, v: int, col: String, alpine := false) -> ArrayMesh:
 	var stem := _st()
 	var head := _st()
+	var eye := _st()
 	var n: int = [4, 6, 3][v]
 	for k in n:
 		var an: float = rng.randf() * TAU
@@ -163,12 +164,25 @@ static func flowers(rng: RandomNumberGenerator, v: int, col: String, alpine := f
 		var h: float = rng.randf_range(0.3, 0.55) * (0.7 if alpine else 1.0)
 		var top: Vector3 = at + Vector3(rng.randf_range(-0.06, 0.06), h, rng.randf_range(-0.06, 0.06))
 		_blade(stem, at, top - at, h, 0.03)
-		_bead(head, rng, top, rng.randf_range(0.11, 0.15), 0.7)
+		# A leaf partway up the stem.
+		var la: float = rng.randf() * TAU
+		Trees3D._strip(stem, at + (top - at) * 0.4, Vector3(cos(la), 0.5, sin(la)), 0.14, 0.05, 0.4, 1)
+		# Head: a ring of petals cupped upward round a coloured eye.
+		var r: float = rng.randf_range(0.1, 0.14)
+		var np: int = 6 if col == "white" or col == "yellow" else 5
+		var a0: float = rng.randf() * TAU
+		for q in np:
+			var pa: float = a0 + TAU * q / np
+			var pd: Vector3 = Vector3(cos(pa), 0.45, sin(pa))
+			Trees3D._strip(head, top, pd, r * 1.25, r * 0.85, 0.25, 1)
+		_bead(eye, rng, top + Vector3(0, 0.02, 0), r * 0.38, 0.8)
 	for k in 5:
 		var an: float = TAU * k / 5.0 + rng.randf() * 0.4
 		Trees3D._strip(stem, Vector3.ZERO, Vector3(cos(an), 0.7, sin(an)), 0.3, 0.07, 0.5, 1)
+	var eye_pal: Array = _x3([Color(0.45, 0.25, 0.08), Color(0.62, 0.38, 0.1), Color(0.8, 0.55, 0.12), Color(0.9, 0.7, 0.2)]) if col == "yellow" or col == "orange" else _x3(PETALS["yellow"])
 	return Props3D._wood_mesh([[stem, _m("stem_green", GRASS_SP + GRASS_SU + GRASS_AU, false, 0.05, 0.0, Color.WHITE, false, false)],
-		[head, _m("petal_" + col, _x3(PETALS[col]), false, 0.05, 0.12, Color(1.0, 0.92, 0.4))]])
+		[head, _m("petal_" + col, _x3(PETALS[col]), false, 0.05, 0.0, Color.WHITE, false, false)],
+		[eye, _m("eye_" + ("brown" if col == "yellow" or col == "orange" else "yellow"), eye_pal, false, 0.05, 0.0, Color.WHITE, false, false)]])
 
 ## Fallen petals scattered low on the grass.
 static func petals(rng: RandomNumberGenerator, v: int) -> ArrayMesh:

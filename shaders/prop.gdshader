@@ -37,7 +37,16 @@ vec3 vor(vec2 p) {
 }
 
 uniform float sway = 0.0;   // reeds and weed lean in the wind / current, tops only
+uniform float tree_sway = 0.0;   // tree bark: same bend as the tree's leaves
 void vertex() {
+	if (tree_sway > 0.0) {
+		vec3 tb = MODEL_MATRIX[3].xyz;
+		float tt = TIME * 1.1 + tb.x * 0.37 + tb.z * 0.23;
+		float th = max(VERTEX.y, 0.0);
+		float k = tree_sway * 0.15 * th * th;
+		VERTEX.x += k * sin(tt);
+		VERTEX.z += k * 0.6 * sin(tt * 0.8 + 1.3);
+	}
 	if (sway > 0.0) {
 		vec3 b = MODEL_MATRIX[3].xyz;
 		VERTEX.x += sway * max(VERTEX.y, 0.0) * sin(TIME * 1.8 + b.x * 0.7 + b.z * 0.3);

@@ -68,6 +68,9 @@ static func leaves(key: String, pal: Array, deciduous := false, snow := false, s
 	o.set_shader_parameter("col", (pal[4] as Color) * 0.45)
 	o.set_shader_parameter("sway", sway)
 	o.set_shader_parameter("deciduous", deciduous)
+	if not key.begins_with("p_"):
+		m.set_shader_parameter("tree", true)
+		o.set_shader_parameter("tree", true)
 	if outline: m.next_pass = o
 	_mats["leaf:" + key] = m
 	return m
@@ -109,6 +112,20 @@ static func _strip(st: SurfaceTool, at: Vector3, d: Vector3, len: float, w: floa
 		for face in [[a0, a1, b1], [a0, b1, b0]]:
 			Props3D._face(st, face[0], face[1], face[2], (face[0] + face[1] + face[2]) / 3.0 - up, Transform3D.IDENTITY)
 			Props3D._face(st, face[0], face[1], face[2], (face[0] + face[1] + face[2]) / 3.0 + up, Transform3D.IDENTITY)
+
+## A palm frond: a drooping rib with paired leaflets hanging off it.
+static func _frond(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, d: Vector3, len: float, droop: float) -> void:
+	var dn := d.normalized()
+	var side: Vector3 = dn.cross(Vector3.UP).normalized() if absf(dn.y) < 0.99 else Vector3.RIGHT
+	_strip(st, at, d, len, 0.05, droop, 4)
+	var n := 9
+	for i in range(1, n):
+		var t: float = float(i) / n
+		var p: Vector3 = at + dn * len * t - Vector3(0, droop * t * t * len, 0)
+		var ll: float = len * 0.32 * sin(PI * (0.15 + 0.85 * t)) + 0.08
+		for sg in [-1.0, 1.0]:
+			var ld: Vector3 = (side * sg + dn * 0.55 + Vector3(0, -0.45 - 0.3 * t, 0)).normalized()
+			_strip(st, p, ld, ll * rng.randf_range(0.85, 1.1), 0.1, 0.15, 1)
 
 static func _mesh(key: String, parts: Array) -> ArrayMesh:
 	_meshes[key] = Props3D._wood_mesh(parts)
@@ -223,11 +240,18 @@ static func tree(kind: String, v: int, berry := Color(0.85, 0.15, 0.2)) -> Array
 				Props3D._tube(bk, cut, rng, sl * 1.02, 0.26 - k * 0.012, 0.25 - k * 0.012, xf, 0, 0.0, 0.0, false, 7, 1)
 				at += d * sl
 				d = (d + bend).normalized()
-			var nf := 9
+			# Two rings of feathery fronds (outer drooping, inner rising) and a
+			# skirt of dry ones hanging under the crown.
+			var nf := 10
 			for k in nf:
 				var an: float = TAU * k / nf + rng.randf_range(-0.2, 0.2)
-				var fd: Vector3 = Vector3(cos(an), rng.randf_range(0.2, 0.55), sin(an))
-				_strip(lf, at, fd, rng.randf_range(3.0, 3.8), 0.42, 0.55)
+				_frond(lf, rng, at, Vector3(cos(an), rng.randf_range(0.15, 0.45), sin(an)), rng.randf_range(3.0, 3.7), 0.5)
+			for k in 5:
+				var an: float = TAU * (k + 0.5) / 5.0 + rng.randf_range(-0.3, 0.3)
+				_frond(lf, rng, at + Vector3(0, 0.1, 0), Vector3(cos(an) * 0.5, 1.0, sin(an) * 0.5), rng.randf_range(1.6, 2.1), 0.25)
+			for k in 4:
+				var an: float = TAU * k / 4.0 + rng.randf_range(-0.4, 0.4)
+				_strip(bk, at - Vector3(0, 0.25, 0), Vector3(cos(an) * 0.35, -1.0, sin(an) * 0.35), rng.randf_range(1.2, 1.7), 0.16, 0.0, 2)
 			for k in 3: Props3D._rock_st(cut, rng, 0.32, "boulder", Transform3D(Basis(), at + Vector3(cos(k * 2.1), -0.35, sin(k * 2.1)) * 0.3))
 			bark_kind = "palm"
 			lmat = leaves("palm", PALM + PALM + PALM, false, false, 0.03)
@@ -392,7 +416,21 @@ static func tree(kind: String, v: int, berry := Color(0.85, 0.15, 0.2)) -> Array
 				Props3D._cone_st(lf, rng, lerpf(1.6, 0.35, t), hh * 0.24, 8, 2, 0.12, 0.02, Transform3D(Basis(), Vector3(0, hh * 0.12 + t * hh * 0.8, 0)))
 			bark_kind = "spruce"
 			lmat = leaves("fir", FROST + FROST + FROST, false, true, 0.01)
-	return _mesh(key, [[bk, bark(bark_kind)], [cut, Props3D.cut_mat("spruce" if bark_kind == "spruce" else ("birch" if bark_kind == "birch" else "oak"))], [lf, lmat]])
+	var sw: float = lmat.get_shader_parameter("sway")
+	return _mesh(key, [[bk, _swayed(bark(bark_kind), sw)], [cut, _swayed(Props3D.cut_mat("spruce" if bark_kind == "spruce" else ("birch" if bark_kind == "birch" else "oak")), sw)], [lf, lmat]])
+
+## A copy of a bark/cut material that bends with the tree's leaves.
+static func _swayed(m: ShaderMaterial, sw: float) -> ShaderMaterial:
+	var key := "sw:%d:%.4f" % [m.get_instance_id(), sw]
+	if _mats.has(key): return _mats[key]
+	var c := m.duplicate() as ShaderMaterial
+	c.set_shader_parameter("tree_sway", sw)
+	if m.next_pass != null:
+		var o := m.next_pass.duplicate() as ShaderMaterial
+		o.set_shader_parameter("tree_sway", sw)
+		c.next_pass = o
+	_mats[key] = c
+	return c
 
 static func _new() -> SurfaceTool:
 	var st := SurfaceTool.new()

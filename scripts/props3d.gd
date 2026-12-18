@@ -19,6 +19,7 @@ const SALTC := [Color(0.78, 0.76, 0.72), Color(0.9, 0.89, 0.86), Color(1.0, 1.0,
 const BIOMES := {
 	"Meadow": [Color(0.3, 0.31, 0.33), Color(0.48, 0.49, 0.5), Color(0.62, 0.63, 0.63), Color(0.76, 0.77, 0.76), 5, null, LICHEN, 0.86],
 	"Forest": [Color(0.24, 0.25, 0.24), Color(0.38, 0.39, 0.37), Color(0.5, 0.51, 0.48), Color(0.62, 0.63, 0.6), 5, null, MOSS, 0.45],
+	"River": [Color(0.2, 0.22, 0.24), Color(0.34, 0.37, 0.39), Color(0.48, 0.51, 0.52), Color(0.64, 0.66, 0.66), 3, null, MOSS, 0.7],   # wet, moss on top
 	"Beach": [Color(0.5, 0.47, 0.42), Color(0.66, 0.63, 0.57), Color(0.79, 0.76, 0.7), Color(0.9, 0.88, 0.83), 2],
 	"Desert": [Color(0.6, 0.42, 0.25), Color(0.78, 0.58, 0.36), Color(0.88, 0.7, 0.47), Color(0.95, 0.82, 0.6), 4],
 	"Badlands": [Color(0.45, 0.2, 0.13), Color(0.66, 0.32, 0.2), Color(0.8, 0.45, 0.28), Color(0.9, 0.6, 0.4), 4],

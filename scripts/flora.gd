@@ -204,6 +204,7 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 			solid.append([rp, rock])
 	var big: Array = []   # [position, radius, height] for large boulders (not gathered)
 	_boulders(gen, seed_value, spots, solid, big)
+	_river_stones(gen, seed_value, spots)
 	_tree_clusters(gen, seed_value, spots, solid)
 	_plant_clusters(gen, seed_value, spots, solid)
 	var count := 0
@@ -312,6 +313,34 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 ## Boulders by biome: alone (small, medium or large; round, split or a
 ## tor) or in clusters with pebbles of the same stone. Own random stream,
 ## so the rest of the island's layout (and saved gathering) is unchanged.
+## Stones in shallow rivers, tops poking out of the water (not solid: you
+## wade and surf past them). Not on rapids or falls.
+static func _river_stones(gen: IslandGen, seed_value: int, spots: Dictionary) -> void:
+	if not gen.water2: return
+	var s := IslandGen.SIZE
+	var r := RandomNumberGenerator.new()
+	r.seed = seed_value * 41 + 1777
+	for j in range(2, s - 2):
+		for i in range(2, s - 2):
+			if gen.water_kind[j * s + i] != 3: continue
+			if r.randf() > 0.07: continue
+			var x := i + r.randf_range(0.1, 0.9)
+			var z := j + r.randf_range(0.1, 0.9)
+			var d := gen.water_depth(x, z)
+			if d < 0.05 or d > 0.7: continue
+			var sf := gen.surface_at(x, z)
+			if absf(gen.surface_at(x + 1.0, z) - sf) > 0.25 or absf(gen.surface_at(x, z + 1.0) - sf) > 0.25: continue
+			# B0 is ~0.48 m tall at scale 1: size it so 0.1-0.35 m shows.
+			var sc := snappedf(clampf((d + r.randf_range(0.1, 0.35)) / 0.48, 0.8, 2.4), 0.2)
+			var name := "boulder:River:%s:%.1f" % ["p" if r.randf() < 0.35 else "0", sc]
+			if not spots.has(name): spots[name] = []
+			spots[name].append(Vector3(x, gen.height_at(x, z) - 0.04, z))
+			# Now and then a smaller one beside it.
+			if r.randf() < 0.3:
+				var n2 := "boulder:River:p:%.1f" % maxf(0.8, sc - 0.6)
+				if not spots.has(n2): spots[n2] = []
+				spots[n2].append(Vector3(x + r.randf_range(-0.7, 0.7), gen.height_at(x, z) - 0.04, z + r.randf_range(-0.7, 0.7)))
+
 static func _boulders(gen: IslandGen, seed_value: int, spots: Dictionary, solid: Array, big: Array) -> void:
 	var s := IslandGen.SIZE
 	var br := RandomNumberGenerator.new()

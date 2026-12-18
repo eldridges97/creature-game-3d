@@ -10,6 +10,7 @@ uniform vec3 accent : source_color = vec3(1.0);
 uniform bool deciduous = false;
 uniform bool evergreen_snow = false;   // conifers: snow on the tiers in winter
 uniform float sway = 0.02;
+uniform bool tree = false;             // whole-tree bend, matching the bark
 uniform float dots = 0.0;              // fruit / blossom / glow specks (0-1 of clumps)
 uniform bool glow = false;             // specks shine (glow trees)
 global uniform float season;
@@ -37,10 +38,13 @@ void vertex() {
 	float s = length(MODEL_MATRIX[0].xyz);
 	lp = VERTEX * s;
 	ln = NORMAL;
-	float t = TIME * 1.6 + base.x * 0.37 + base.z * 0.23;
+	float t = TIME * (tree ? 1.1 : 1.6) + base.x * 0.37 + base.z * 0.23;
 	float h = max(VERTEX.y, 0.0);
-	VERTEX.x += sway * h * (sin(t) + 0.3 * sin(t * 2.3 + VERTEX.y));
-	VERTEX.z += sway * 0.6 * h * sin(t * 0.8 + 1.3);
+	// Trees bend from the ground as one piece (bark uses the same bend);
+	// grass and shrubs flutter.
+	float k = tree ? sway * 0.15 * h * h : sway * h;
+	VERTEX.x += k * (sin(t) + (tree ? 0.0 : 0.3 * sin(t * 2.3 + VERTEX.y)));
+	VERTEX.z += k * 0.6 * sin(t * 0.8 + 1.3);
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	// Each tree runs a little ahead of the calendar (up to 0.3 of a

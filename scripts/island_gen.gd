@@ -1643,6 +1643,28 @@ func _fine() -> void:
 		fine_water.append_array(o[2])
 		fine_lava.append_array(o[3])
 	_fine_out.clear()
+	_bank_lips()
+
+## A dry point lower than the water next to it gets a bank just above the
+## water: without one the lake's edge hung in the air over the low ground.
+## Big drops (cliffs, falls) are left alone: a tall lip turned into rock.
+func _bank_lips() -> void:
+	var s := FS
+	var n := fine_water.size()
+	var nw := NO_WATER + 1.0
+	var top := {}   # dry point -> highest water beside it
+	for q in n:
+		var w := fine_water[q]
+		if w <= nw or fine_lava[q] != 0: continue
+		var x := q % s
+		for d: int in [1, -1, s, -s]:
+			var k := q + d
+			if k < 0 or k >= n or (d == 1 and x == s - 1) or (d == -1 and x == 0): continue
+			if fine_water[k] > nw: continue
+			if w > top.get(k, -INF): top[k] = w
+	for k: int in top:
+		var t: float = top[k]
+		if fine_heights[k] < t + 0.03 and fine_heights[k] > t - 0.9: fine_heights[k] = t + 0.04
 
 var _fine_out: Array = []
 var _fine_lock := Mutex.new()
