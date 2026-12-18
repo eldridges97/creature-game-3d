@@ -1594,6 +1594,13 @@ func _shot_run() -> void:
 			for f in 10: await get_tree().process_frame
 			player.global_position += Vector3(0, 0, -float(OS.get_environment("PW3D_IN")) if OS.get_environment("PW3D_IN") != "" else -5.0)
 			print("INCAVE kind ", cave.kind)
+			if OS.get_environment("PW3D_PED") != "" and cave.pedestal != Vector3.ZERO:
+				player.global_position = cave.pedestal + Vector3(0, 0.3, 2.6)
+				cam_focus = player.global_position
+				camera.global_position = cam_focus + cam_off()
+				for f in 20: await get_tree().process_frame
+				get_viewport().get_texture().get_image().save_png(OS.get_environment("PW3D_PED"))
+				print("PED shot kind ", cave.kind)
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()
 		# Stand near the nth object whose name has PW3D_NEAR in it (prop checks).

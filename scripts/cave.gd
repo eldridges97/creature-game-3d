@@ -60,6 +60,7 @@ var entry: Vector3      # where you appear
 var exit_z: float       # walk below this and you leave (inside the lit exit tile; the wall row behind it stops the player at H - 1.3)
 var open_cells: PackedByteArray
 var pedestal := Vector3.ZERO
+const PED_SCALE := 0.6
 
 func blocked(x: float, z: float) -> bool:
 	var i := floori(x - ORIGIN.x)
@@ -434,6 +435,19 @@ func _props3d(name: String, list: Array, rng: RandomNumberGenerator) -> bool:
 			if parts[0] != null: add.call(parts[0], stone, x)
 			add.call(parts[1], Props3D.gem_mat(col), x)
 			gem_glow = true
+		elif name == "cave1_regipedistal1":
+			# One of three designs per cave, stone and glow by cave kind.
+			var d := rng.randi() % 3
+			add.call(Landmarks3D.pedestal(d, kind), null, Transform3D(Basis().scaled(Vector3.ONE * PED_SCALE), p))
+			var body := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			var fp: Vector2 = Landmarks3D.PED_SIZE[d] * PED_SCALE * 0.85
+			bs.size = Vector3(fp.x, 1.4, fp.y)
+			cs.shape = bs
+			body.position = p + Vector3(0, 0.7, 0)
+			body.add_child(cs)
+			root.add_child(body)
 		else:
 			return false
 	for key in by:
