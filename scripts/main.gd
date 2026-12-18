@@ -1595,6 +1595,10 @@ func _shot_run() -> void:
 			battle.start(BattleEngine.make_pokemon(OS.get_environment("PW3D_BATTLE"), 20), null)
 			battle.visible = true
 			for f in 150: await get_tree().process_frame
+			var cs := OS.get_environment("PW3D_CAMSHOT").split(":")
+			if cs[0] != "":
+				battle.scene.cam_shot(cs[0], cs[1] if cs.size() > 1 else "enemy")
+				for f in 90: await get_tree().process_frame
 		# A house of each style in a row (build checks).
 		if OS.get_environment("PW3D_HOUSES") != "":
 			var styles := ["", "SAVANNA ", "TUNDRA ", "DESERT ", "LAKE ", "STILT ", "SNOW "]

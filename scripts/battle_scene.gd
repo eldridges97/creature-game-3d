@@ -45,6 +45,12 @@ var t := 0.0
 var intro := 0.0
 var shake := 0.0
 var focus := Vector3.ZERO
+# Gen 5-style camera shots: the camera eases to a shot and back.
+var shot_pos := CAM
+var shot_look := LOOK
+var shot_goal := 0.0        # 1 = in the shot, 0 = the wide view
+var shot_w := 0.0
+var shot_speed := 3.0
 var weather := "clear"
 var fx: Array = []          # weather particles (rebuilt per battle)
 var bolt := 0.0
@@ -172,6 +178,40 @@ func faint(which: String) -> void:
 	var m := (enemy if which == "enemy" else player).material_override as ShaderMaterial
 	create_tween().tween_method(func(v: float): m.set_shader_parameter("sink", v), 0.0, 1.0, 0.6)
 
+## Camera shots. "attack": over the attacker toward its target;
+## "hit": punch in on the one hit; "faint": slow push in on it;
+## "wide": back to the normal view.
+func cam_shot(kind: String, who := "enemy") -> void:
+	var me := ENEMY if who == "enemy" else PLAYER
+	var other := PLAYER if who == "enemy" else ENEMY
+	var up := Vector3(0, 1.0, 0)
+	match kind:
+		"attack":
+			if who == "player":
+				# Low, behind the player's shoulder, the foe ahead.
+				shot_pos = PLAYER + Vector3(-1.4, 2.2, 5.6)
+				shot_look = ENEMY.lerp(PLAYER, 0.5) + up * 0.1
+			else:
+				# Over the foe's side, looking at it, the player small below.
+				shot_pos = ENEMY + Vector3(-2.2, 1.6, 5.0)
+				shot_look = ENEMY + up * 0.9 + (other - ENEMY) * 0.12
+			shot_speed = 3.2
+		"hit":
+			var d := (me - CAM).normalized()
+			shot_pos = me - d * 5.2 + Vector3(0, 1.5, 0)
+			shot_look = me + up
+			shot_speed = 6.0
+		"faint":
+			var d2 := (me - CAM).normalized()
+			shot_pos = me - d2 * 5.4 + Vector3(0, 1.4, 0)
+			shot_look = me + up * 0.8
+			shot_speed = 1.6
+		_:
+			shot_goal = 0.0
+			shot_speed = 2.5
+			return
+	shot_goal = 1.0
+
 ## Build the field for where the battle starts.
 func build(place: String, time: float, cave_kind := -1, seed_value := 0, sky_weather := "clear") -> void:
 	rng.seed = seed_value
@@ -229,6 +269,7 @@ func build(place: String, time: float, cave_kind := -1, seed_value := 0, sky_wea
 			_put(Plants3D.mesh(pn, rng.randi() % 3), at, Plants3D.size(pn) * 0.8, null)
 	intro = 1.0
 	focus = Vector3.ZERO
+	shot_goal = 0.0; shot_w = 0.0
 
 ## Sky, light and weather for the hour; called again when a move or
 ## ability changes the weather mid-battle.
@@ -435,6 +476,12 @@ func _process(delta: float) -> void:
 	var yaw := sin(t * 0.22) * 0.07 + e * 0.35
 	var pos := LOOK + (CAM - LOOK).rotated(Vector3.UP, yaw) * (1.0 - e * 0.45) + Vector3(0, sin(t * 0.31) * 0.15, 0)
 	var look := LOOK.lerp(ENEMY + Vector3(0, 1.2, 0), e * 0.7) + focus
+	shot_w = move_toward(shot_w, shot_goal, delta * shot_speed)
+	if shot_w > 0.0:
+		var k := shot_w * shot_w * (3.0 - 2.0 * shot_w)
+		var drift := Vector3(sin(t * 0.4) * 0.12, sin(t * 0.31) * 0.06, 0)
+		pos = pos.lerp(shot_pos + drift, k)
+		look = look.lerp(shot_look, k)
 	if shake > 0.0: pos += Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), 0) * shake * 0.25
 	# Storm lightning: the sky flashes now and then.
 	if weather == "storm":

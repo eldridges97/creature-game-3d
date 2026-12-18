@@ -267,8 +267,14 @@ func _fight(mv: String) -> void:
 	for o in order:
 		if o[0].hp <= 0 or o[1].hp <= 0: continue
 		var hp0: int = int(o[1].hp)
+		var atk_side := "enemy" if o[0] == wild else "player"
+		var def_side := "player" if o[0] == wild else "enemy"
+		scene.cam_shot("attack", atk_side)
+		await get_tree().create_timer(0.45).timeout
 		var r := BattleEngine.use_move(o[0], o[1], o[2], rng, field)
-		if int(o[1].hp) < hp0: scene.hit("enemy" if o[1] == wild else "player")
+		if int(o[1].hp) < hp0:
+			scene.cam_shot("hit", def_side)
+			scene.hit(def_side)
 		if String(r.get("weather", "")) != "" and bool(r.get("executed", true)):
 			field.weather = r.weather
 			field.weather_turns = 5
@@ -280,6 +286,7 @@ func _fight(mv: String) -> void:
 		await _pause(String(r.get("message", "")))
 		if r.get("effectiveness", 1.0) > 1.0: await _pause("It's super effective!")
 		elif r.get("effectiveness", 1.0) < 1.0 and r.get("effectiveness", 1.0) > 0.0: await _pause("It's not very effective...")
+		scene.cam_shot("wide")
 	for p in [lead, wild]:
 		if p.hp > 0:
 			var m := BattleEngine.end_turn(p, field, wild if p == lead else lead, rng)
@@ -290,6 +297,7 @@ func _fight(mv: String) -> void:
 
 func _after() -> void:
 	if wild.hp <= 0:
+		scene.cam_shot("faint", "enemy")
 		scene.faint("enemy")
 		await _pause("The wild %s fainted!" % _name(wild))
 		var exp := maxi(1, roundi(BattleEngine.experience_reward(wild) * float(WorldSettings.val("exp"))))
@@ -302,6 +310,7 @@ func _after() -> void:
 		_end(true)
 		return
 	if lead.hp <= 0:
+		scene.cam_shot("faint", "player")
 		scene.faint("player")
 		await _pause("%s fainted!" % _name(lead))
 		var next: Dictionary = main.party.lead()
@@ -317,6 +326,7 @@ func _after() -> void:
 			_end(false)
 			return
 		lead = next
+		scene.cam_shot("wide")
 		_show_mon("player", lead.species)
 		await _pause("Go, %s!" % _name(lead))
 		var sm := BattleEngine.switch_in_message(lead, [wild], field)
