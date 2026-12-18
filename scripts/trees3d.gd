@@ -52,7 +52,7 @@ static func bark(kind: String) -> ShaderMaterial:
 	_mats[key] = m
 	return m
 
-static func leaves(key: String, pal: Array, deciduous := false, snow := false, sway := 0.02, dots := 0.0, accent := Color.WHITE, glow := false) -> ShaderMaterial:
+static func leaves(key: String, pal: Array, deciduous := false, snow := false, sway := 0.02, dots := 0.0, accent := Color.WHITE, glow := false, outline := true) -> ShaderMaterial:
 	if _mats.has("leaf:" + key): return _mats["leaf:" + key]
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/leaf.gdshader")
@@ -68,7 +68,7 @@ static func leaves(key: String, pal: Array, deciduous := false, snow := false, s
 	o.set_shader_parameter("col", (pal[4] as Color) * 0.45)
 	o.set_shader_parameter("sway", sway)
 	o.set_shader_parameter("deciduous", deciduous)
-	m.next_pass = o
+	if outline: m.next_pass = o
 	_mats["leaf:" + key] = m
 	return m
 

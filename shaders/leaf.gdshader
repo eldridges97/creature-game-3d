@@ -80,8 +80,9 @@ void fragment() {
 	vec3 c = pal[si * 4 + band];
 	if (h21(px) > 0.92) c = pal[si * 4 + max(band - 1, 0)];
 	if (dots > 0.0 && cl.z > 1.0 - dots && cl.x < 0.32) c = accent;
-	if (vseason > 2.5 && (evergreen_snow || !deciduous) && wn.y + (cl.z - 0.5) * 0.4 > 0.45)
-		c = band >= 2 ? vec3(0.96, 0.98, 1.0) : vec3(0.78, 0.85, 0.95);
+	// Snow in patches on the tops only, so the green still shows.
+	if (vseason > 2.5 && (evergreen_snow || !deciduous) && wn.y + (cl.z - 0.5) * 0.5 > 0.6 && clump > 0.15)
+		c = band >= 2 ? vec3(0.94, 0.96, 1.0) : vec3(0.74, 0.8, 0.9);
 	ALBEDO = c * 0.8;
 	if (glow && dots > 0.0 && cl.z > 1.0 - dots && cl.x < 0.32) EMISSION = accent * 1.2;
 }

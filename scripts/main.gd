@@ -534,7 +534,7 @@ func _process(delta: float) -> void:
 		if cam_focus.distance_to(player.global_position) > 30.0: cam_focus = player.global_position
 		camera.global_position = cam_focus + off
 		camera.look_at(cam_focus + Vector3(0, 0.6, 0))
-		sun.directional_shadow_max_distance = 45.0 * clampf(zoom, 1.0, 4.0)
+		sun.directional_shadow_max_distance = 36.0 * clampf(zoom, 1.0, 4.0)   # just past the far edge of the view
 	info.text = ("%d fps  gen %.1fs build %.1fs  %d MB   " % [Engine.get_frames_per_second(), gen_ms / 1000.0, build_ms / 1000.0, int(OS.get_static_memory_usage() / 1048576.0)] if Options.get_value("fps_counter") or OS.get_environment("PW3D_SHOT") != "" else "") + 		"%s island %d, %d   %s%s" % [gen.type_name() if gen else "", world_x, world_y, clock.label(), "   cave" if cave != null else ""]
 	if map_tex != null and minimap.visible:
 		var pp := player.global_position if cave == null else cave_door
@@ -1516,7 +1516,7 @@ func _shot_run() -> void:
 			var fa := FileAccess.open(prefix + "_%03d.bin" % f, FileAccess.WRITE)
 			fa.store_buffer(im.get_data())
 			fa.close()
-		print("FRAMES ", get_viewport().get_texture().get_size())
+		print("FRAMES ", get_viewport().get_texture().get_size(), " prims ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME), " objs ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_OBJECTS_IN_FRAME))
 		get_tree().quit()
 		return
 	get_viewport().get_texture().get_image().save_png(prefix + "_spawn.png")

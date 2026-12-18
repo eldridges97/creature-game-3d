@@ -31,8 +31,34 @@ const PETALS := {
 	"red": [Color(0.5, 0.05, 0.08), Color(0.74, 0.1, 0.12), Color(0.9, 0.2, 0.2), Color(1.0, 0.42, 0.38)],
 }
 
-static func _m(key: String, pal: Array, deciduous := false, sway := 0.0, dots := 0.0, accent := Color.WHITE, glow := false) -> ShaderMaterial:
-	return Trees3D.leaves("p_" + key, pal, deciduous, false, sway, dots, accent, glow)
+static func _m(key: String, pal: Array, deciduous := false, sway := 0.0, dots := 0.0, accent := Color.WHITE, glow := false, outline := true) -> ShaderMaterial:
+	return Trees3D.leaves("p_" + key, pal, deciduous, false, sway, dots, accent, glow, outline)
+
+## A blade: one bent triangle, both sides (cheap: there are tens of thousands).
+static func _blade(st: SurfaceTool, at: Vector3, d: Vector3, len: float, w: float) -> void:
+	var side: Vector3 = d.cross(Vector3.UP).normalized() if absf(d.normalized().y) < 0.99 else Vector3.RIGHT
+	var tip: Vector3 = at + d.normalized() * len
+	var a: Vector3 = at - side * w
+	var b: Vector3 = at + side * w
+	var up: Vector3 = (b - a).cross(tip - a).normalized()
+	var c: Vector3 = (a + b + tip) / 3.0
+	Props3D._face(st, a, b, tip, c - up, Transform3D.IDENTITY)
+	Props3D._face(st, a, b, tip, c + up, Transform3D.IDENTITY)
+
+## A small jittered ball of 10 faces (flower heads, fallen petals).
+static func _bead(st: SurfaceTool, rng: RandomNumberGenerator, at: Vector3, r: float, flat := 1.0) -> void:
+	var p: Array = []
+	var a0: float = rng.randf() * TAU
+	for k in 5:
+		var an: float = a0 + TAU * k / 5.0
+		p.append(at + Vector3(cos(an), 0, sin(an)) * r * rng.randf_range(0.8, 1.15))
+	var top: Vector3 = at + Vector3(0, r * flat * rng.randf_range(0.8, 1.1), 0)
+	var bot: Vector3 = at - Vector3(0, r * flat * 0.7, 0)
+	for k in 5:
+		var q0: Vector3 = p[k]
+		var q1: Vector3 = p[(k + 1) % 5]
+		Props3D._face(st, q0, q1, top, at, Transform3D.IDENTITY)
+		Props3D._face(st, q0, q1, bot, at, Transform3D.IDENTITY)
 
 static func _x3(a: Array) -> Array: return a + a + a
 
@@ -119,12 +145,12 @@ static func bush(rng: RandomNumberGenerator, v: int, kind: String) -> ArrayMesh:
 ## Encounter grass: a tuft of tapering blades that lean in the wind.
 static func tuft(rng: RandomNumberGenerator, v: int) -> ArrayMesh:
 	var lf := _st()
-	for k in [11, 14, 9][v]:
+	for k in [10, 12, 9][v]:
 		var an: float = rng.randf() * TAU
 		var at: Vector3 = Vector3(cos(an), 0, sin(an)) * rng.randf_range(0.0, 0.32)
-		var d: Vector3 = Vector3(cos(an) * rng.randf_range(0.15, 0.45), 1.0, sin(an) * rng.randf_range(0.15, 0.45))
-		Trees3D._strip(lf, at, d, rng.randf_range(0.55, 0.95), 0.07, 0.25, 2)
-	return Props3D._wood_mesh([[lf, _m("grass", GRASS_SP + GRASS_SU + GRASS_AU, false, 0.09)]])
+		var d: Vector3 = Vector3(cos(an) * rng.randf_range(0.15, 0.5), 1.0, sin(an) * rng.randf_range(0.15, 0.5))
+		_blade(lf, at, d, rng.randf_range(0.55, 0.95), 0.08)
+	return Props3D._wood_mesh([[lf, _m("grass", GRASS_SP + GRASS_SU + GRASS_AU, false, 0.09, 0.0, Color.WHITE, false, false)]])
 
 ## A clump of flowers: stems, leaves at the foot, round heads.
 static func flowers(rng: RandomNumberGenerator, v: int, col: String, alpine := false) -> ArrayMesh:
@@ -136,12 +162,12 @@ static func flowers(rng: RandomNumberGenerator, v: int, col: String, alpine := f
 		var at: Vector3 = Vector3(cos(an), 0, sin(an)) * rng.randf_range(0.05, 0.3)
 		var h: float = rng.randf_range(0.3, 0.55) * (0.7 if alpine else 1.0)
 		var top: Vector3 = at + Vector3(rng.randf_range(-0.06, 0.06), h, rng.randf_range(-0.06, 0.06))
-		Trees3D._strip(stem, at, top - at, h, 0.025, 0.0, 2)
-		Trees3D._clump(head, rng, top, rng.randf_range(0.16, 0.22), 0.6)
+		_blade(stem, at, top - at, h, 0.03)
+		_bead(head, rng, top, rng.randf_range(0.11, 0.15), 0.7)
 	for k in 5:
 		var an: float = TAU * k / 5.0 + rng.randf() * 0.4
-		Trees3D._strip(stem, Vector3.ZERO, Vector3(cos(an), 0.7, sin(an)), 0.3, 0.07, 0.5, 2)
-	return Props3D._wood_mesh([[stem, _m("stem_green", GRASS_SP + GRASS_SU + GRASS_AU, false, 0.05)],
+		Trees3D._strip(stem, Vector3.ZERO, Vector3(cos(an), 0.7, sin(an)), 0.3, 0.07, 0.5, 1)
+	return Props3D._wood_mesh([[stem, _m("stem_green", GRASS_SP + GRASS_SU + GRASS_AU, false, 0.05, 0.0, Color.WHITE, false, false)],
 		[head, _m("petal_" + col, _x3(PETALS[col]), false, 0.05, 0.12, Color(1.0, 0.92, 0.4))]])
 
 ## Fallen petals scattered low on the grass.
@@ -149,8 +175,8 @@ static func petals(rng: RandomNumberGenerator, v: int) -> ArrayMesh:
 	var head := _st()
 	for k in [9, 12, 7][v]:
 		var at: Vector3 = Vector3(rng.randf_range(-0.5, 0.5), 0.03, rng.randf_range(-0.5, 0.5))
-		Trees3D._clump(head, rng, at, 0.08, 0.25)
-	return Props3D._wood_mesh([[head, _m("petal_fall", _x3(PETALS["pink"]), false, 0.0)]])
+		_bead(head, rng, at, 0.07, 0.3)
+	return Props3D._wood_mesh([[head, _m("petal_fall", _x3(PETALS["pink"]), false, 0.0, 0.0, Color.WHITE, false, false)]])
 
 ## Mushrooms: tiny caps, a pair of red caps, a tall grey cluster, the giant
 ## toadstool, or glowing caps.

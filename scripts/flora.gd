@@ -255,8 +255,9 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		if not name.begins_with("boulder:") and Props3D.ROCKS.has(name):
 			var gi := clampi(int(p.z), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(p.x), 0, IslandGen.SIZE - 1)
 			b = Props3D.biome_of(gen.ground_id[gi])
-		if Trees3D.of(name) != "" or Plants3D.has(name): b = "%d,%d" % [int(p.x / 48.0), int(p.z / 48.0)]
-		var key := "%d:%s" % [v, b]
+		# 20 m chunks: a batch is drawn whole if any of it shows, and the
+		# camera sees ~40 m.
+		var key := "%d:%s:%d,%d" % [v, b, int(p.x / 20.0), int(p.z / 20.0)]
 		if not groups.has(key): groups[key] = []
 		groups[key].append(p)
 	for key: String in groups:
