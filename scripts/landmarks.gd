@@ -1,13 +1,14 @@
 class_name Landmarks
 extends Node
 ## The old build's landmarks on islands that have room: the Pokémon Mansion
-## (its own route and music; at night the statue wakes Mega Gengar) and
-## Unown ruins (pillars round a portal that calls an Unown once a day).
+## (its own route and music; built per biome in one of several sizes and
+## layouts; its statue's Mega Gengar is off for now) and Unown ruins
+## (pillars round a portal that calls an Unown once a day, broken rooms
+## behind it in the biome's stone).
 ## Also Regigigas, who wakes at a cave pedestal once the three Regi are
 ## caught.
 
 const L := "res://assets/landmark/"
-const MANSION_H := 3.6
 
 var main: Node
 var root: Node3D
@@ -16,6 +17,9 @@ var ruins := Rect2()
 var statue := Vector3.INF
 var portal := Vector3.INF
 var roof: Node3D
+var faces: Array = []          # hall walls S N E W (hide toward the camera inside)
+var kit := BuildKit.new()
+const FACE_N := [Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(1, 0, 0), Vector3(-1, 0, 0)]
 var beaten := {}                # boss key -> true (saved)
 var unown_day := -1
 var rng := RandomNumberGenerator.new()
@@ -95,62 +99,74 @@ func build(gen: IslandGen, parent: Node3D) -> void:
 	statue = Vector3.INF
 	portal = Vector3.INF
 	roof = null
+	faces.clear()
 	if gen.sites.has("mansion"): _mansion(gen, gen.sites.mansion)
 	if gen.sites.has("ruins"): _ruins(gen, gen.sites.ruins)
 
+func _baked(n: Node3D, at: Vector3, parent: Node3D, solid := true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = BuildKit.bake(n)
+	n.free()
+	mi.position = at
+	parent.add_child(mi)
+	if solid and mi.mesh.get_surface_count() > 0:
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		cs.shape = mi.mesh.create_trimesh_shape()
+		body.add_child(cs)
+		body.position = at
+		root.add_child(body)
+	return mi
+
 func _mansion(gen: IslandGen, c: Vector2i) -> void:
-	var y := gen.height_at(c.x, c.y)
-	var w := 13
-	var d := 11
-	var x0 := c.x - w / 2
-	var z0 := c.y - d / 2
-	mansion = Rect2(x0, z0, w, d)
-	_floor("pkmnmansion_floor1", mansion, y)
-	var wall := _mat("pkmnmansion_ext_windows")
-	var front := _mat("pkmnmansion_ext_S_windows")
-	var inner := _mat("pkmnmansion_wall")
-	for i in w:
-		for j in d:
-			var edge := i == 0 or j == 0 or i == w - 1 or j == d - 1
-			if not edge: continue
-			if j == d - 1 and absi(i - w / 2) <= 0: continue   # the door
-			var at := Vector3(x0 + i + 0.5, y + MANSION_H * 0.5, z0 + j + 0.5)
-			var outside := front if j == d - 1 else wall
-			var corner := (i == 0 or i == w - 1) and (j == 0 or j == d - 1)
-			if corner:
-				_box(at, Vector3(1, MANSION_H, 1), outside, root)
-				continue
-			# Outer half in the outside wall, inner half in the hall's wall, so
-			# the back and sides look right now that the camera turns.
-			var n := Vector3(0, 0, 1) if j == d - 1 else (Vector3(0, 0, -1) if j == 0 else (Vector3(-1, 0, 0) if i == 0 else Vector3(1, 0, 0)))
-			var size := Vector3(1, MANSION_H, 1) - Vector3(absf(n.x), 0, absf(n.z)) * 0.5
-			_box(at + n * 0.25, size, outside, root)
-			_box(at - n * 0.25, size, inner, root)
-	# Lintel over the door.
-	_box(Vector3(c.x + 0.5, y + MANSION_H - 0.3, z0 + d - 0.5), Vector3(1, 0.6, 1), front, root, false)
-	# Inner wall splitting the hall, with a gap.
-	for i in range(1, w - 1):
-		if absi(i - w / 2) <= 1: continue
-		_box(Vector3(x0 + i + 0.5, y + MANSION_H * 0.5, z0 + 4.5), Vector3(1, MANSION_H, 1), inner, root)
+	var plan: Array = gen.site_plan.get("mansion", ["temperate", 0, "block"])
+	var y := gen.height_at(c.x + 0.5, c.y + 0.5)
+	var at := Vector3(c.x + 0.5, y, c.y + 0.5)
+	kit.rng.seed = gen.seed_value * 31 + c.x * 977 + c.y
+	kit.fresh = false
+	kit.indoor = false
+	var d: Dictionary = kit.manor_game(plan[0], plan[1], plan[2])
+	var hall: Rect2 = d.hall
+	mansion = Rect2(hall.position + Vector2(at.x, at.z), hall.size)
 	roof = Node3D.new()
 	root.add_child(roof)
-	_box(Vector3(c.x + 0.5, y + MANSION_H + 0.25, c.y + 0.5), Vector3(w + 0.2, 0.5, d + 0.2), _mat("pkmnmansion_roof"), roof, false)
-	statue = Vector3(c.x + 0.5, y, z0 + 2.0)
+	_baked(d.low, at, root)
+	_baked(d.decor, at, root, false)
+	_baked(d.up, at, roof)
+	faces.clear()
+	for f in d.faces: faces.append(_baked(f, at, root))
+	# The statue stays (cold and silent: no Mega Gengar for now).
+	statue = at + d.statue
 	_sprite("pkmnmansion_statue1", statue, true)
-	for s in [Vector3(x0 + 1.5, y, z0 + 1.3), Vector3(x0 + w - 1.5, y, z0 + 1.3)]: _sprite("pkmnmansion_shelf1", s, true)
-	_floor("pkmnmansion_rug", Rect2(c.x - 1, z0 + 6, 3, 3), y + 0.01)
 
 func _ruins(gen: IslandGen, c: Vector2i) -> void:
-	var y := gen.height_at(c.x, c.y)
-	ruins = Rect2(c.x - 4, c.y - 4, 9, 9)
-	_floor("ruins2_floor", ruins, y)
+	var plan: Array = gen.site_plan.get("ruins", ["temperate", 2])
+	var y := gen.height_at(c.x + 0.5, c.y + 0.5)
+	var at := Vector3(c.x + 0.5, y, c.y + 0.5)
+	kit.rng.seed = gen.seed_value * 17 + c.x * 613 + c.y
+	kit.fresh = false
+	kit.indoor = false
+	var rooms: int = plan[1]
+	if rooms > 0:
+		var d: Dictionary = kit.ruin_game(plan[0], rooms)
+		var span: float = d.span
+		var back := Vector3(0, 0, -(span * 0.4 + 6.0))
+		_baked(d.solid, at + back, root)
+		_baked(d.decor, at + back, root, false)
+	# Worn ground round the portal ring.
+	var ring := Node3D.new()
+	kit.base_dirt(ring, Vector2(5.2, 5.2), BuildKit.RUIN[plan[0]].base)
+	_baked(ring, at, root, false)
+	var rb := IslandGen.ruin_box(plan[1])
+	ruins = Rect2(c.x + rb.position.x, c.y + rb.position.y, rb.size.x, rb.size.y - 4)
 	for n in 10:
 		var a := TAU * n / 10.0
 		var p := Vector3(c.x + 0.5 + cos(a) * 3.6, y, c.y + 0.5 + sin(a) * 3.6)
+		if rooms > 0 and sin(a) < -0.5: continue   # open toward the rooms
 		_sprite("ruins1_pillar1_broken" if rng.randf() < 0.35 else "ruins1_pillar1", p, true)
 	portal = Vector3(c.x + 0.5, y, c.y + 0.5)
 	_floor("unown_portal", Rect2(c.x - 0.25, c.y - 0.25, 1.5, 1.5), y + 0.02)
-	_sprite("ruins_statue1", Vector3(c.x + 0.5, y, c.y - 2.0), true)
+	_sprite("ruins_statue1", Vector3(c.x + 0.5, y, c.y - 2.4), true)
 
 ## Where the player is, for spawns and music: "mansion", "ruins" or "".
 func area(p: Vector3) -> String:
@@ -160,7 +176,16 @@ func area(p: Vector3) -> String:
 
 func _process(_d: float) -> void:
 	if roof != null and main.player != null:
-		roof.visible = area(main.player.global_position) != "mansion"
+		var p: Vector3 = main.player.global_position
+		var inside := area(p) == "mansion"
+		roof.visible = not inside
+		var to_cam := Vector3.ZERO
+		if inside and main.camera != null:
+			to_cam = main.camera.global_position - p
+			to_cam.y = 0.0
+			to_cam = to_cam.normalized()
+		for i in faces.size():
+			if is_instance_valid(faces[i]): faces[i].visible = not inside or FACE_N[i].dot(to_cam) < 0.3
 
 func _boss(species: String, level: int, key: String, art := "") -> void:
 	var p := BattleEngine.make_pokemon(species, level, rng)
@@ -169,13 +194,9 @@ func _boss(species: String, level: int, key: String, art := "") -> void:
 ## A at a landmark. True if something happened.
 func act(f: Vector3) -> bool:
 	var me: Vector3 = main.player.global_position
+	# Mega Gengar is off for now: the statue just stands there.
 	if statue != Vector3.INF and me.distance_to(statue) < 1.8:
-		var key := "mega_gengar:%s" % main.save.key()
-		if not main.clock.is_night() or beaten.has(key):
-			main.survival.toast("A cold statue. Something stirs here after dark." if not beaten.has(key) else "The statue is silent.")
-			return true
-		main.survival.toast("The statue's eyes glow...")
-		_boss("gengar", 60, key, "gengar_mega")
+		main.survival.toast("A cold, silent statue.")
 		return true
 	if portal != Vector3.INF and Vector2(me.x - portal.x, me.z - portal.z).length() < 1.5:
 		var day := int(main.clock.time)

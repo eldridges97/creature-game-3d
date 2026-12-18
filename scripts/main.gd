@@ -1811,15 +1811,9 @@ func _shot_run() -> void:
 			for f in 30: await get_tree().process_frame
 			get_viewport().get_texture().get_image().save_png(prefix + "_" + name + ".png")
 		if gen.sites.has("mansion"):
-			await shoot.call("mansion_out", Vector3(gen.sites.mansion.x + 0.5, gen.height_at(gen.sites.mansion.x, gen.sites.mansion.y) + 0.3, gen.sites.mansion.y + 9.0))
+			await shoot.call("mansion_out", Vector3(gen.sites.mansion.x + 0.5, gen.height_at(gen.sites.mansion.x, gen.sites.mansion.y) + 0.3, gen.sites.mansion.y + 11.0))
 			await shoot.call("mansion_in", landmarks.statue + Vector3(0, 0.3, 1.2))
-			clock.time = 0.9
-			landmarks.act(Vector3.ZERO)
-			for f in 30: await get_tree().process_frame
-			get_viewport().get_texture().get_image().save_png(prefix + "_boss.png")
-			print("TEST boss ", battle.active, " ", battle.ctx, " hp ", battle.wild.get("max_hp", 0), " music ", music.target)
-			if battle.active: battle._end(true)
-			clock.time = 0.3
+			print("TEST mansion ", gen.site_plan.mansion, " in ", landmarks.area(player.global_position), " walls shown ", landmarks.faces.filter(func(f): return f.visible).size())
 		if gen.sites.has("ruins"):
 			await shoot.call("ruins", landmarks.portal + Vector3(0, 0.3, 0.5))
 			landmarks.act(Vector3.ZERO)

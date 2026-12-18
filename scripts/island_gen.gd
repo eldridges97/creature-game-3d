@@ -100,7 +100,9 @@ var cave_tops: Array[float] = []         # cliff height above each mouth
 var cave_ground: Array[bool] = []        # true: a ramp down into flat ground, not a cliff mouth
 const RAMP := 2.2                        # how far a ground entrance goes down
 const RAMP_LEN := 3.8
-var sites := {}                   # landmark name -> centre cell   # cave mouths: open cell at the foot of a cliff
+var sites := {}                   # landmark name -> centre cell
+var site_rect := {}               # landmark name -> Rect2i it covers (cells)
+var site_plan := {}               # landmark name -> its build plan (style, size, ...)   # cave mouths: open cell at the foot of a cliff
 var lake_count := 0
 ## Waterfalls: [top centre Vector3, bottom centre Vector3, flow Vector2, half width].
 var falls: Array = []
@@ -1947,41 +1949,97 @@ func near_cave(i: int, j: int) -> bool:
 		if absi(c.x - i) <= 2 and absi(c.y - j) <= 2: return true
 	for n in caves.size():
 		if cave_ground[n] and absi(caves[n].x - i) <= 6 and absi(caves[n].y - j) <= 6: return true
-	for s in sites:
-		if absi(sites[s].x - i) <= 7 and absi(sites[s].y - j) <= 6: return true
+	for s in site_rect:
+		if site_rect[s].grow(1).has_point(Vector2i(i, j)): return true
 	return false
 
-## Flat open ground for the landmarks: Unown ruins (one island in two).
-## The mansion (Mega Gengar) is off for now; its roll is kept so islands
-## come out the same.
+## Flat open ground for the landmarks: the mansion (about two islands in
+## five; no Mega Gengar) and Unown ruins (one in two). Each fits its
+## biome; the mansion's size and layout shrink until the ground fits.
+const MANOR_W := [9.0, 12.0, 15.0]
+const MANOR_D := [6.0, 7.0, 8.0]
+const MANOR_LAYOUTS := ["block", "L", "T", "U", "tower", "wings"]
+
+## Cells (x0, x1, z0, z1) a manor plan covers round its centre.
+static func manor_box(size: int, layout: String) -> Rect2i:
+	var w: float = MANOR_W[size] * 0.5
+	var d: float = MANOR_D[size] * 0.5
+	var x0 := -w; var x1 := w; var z0 := -d - 0.5; var z1 := d + 2.6
+	match layout:
+		"wings": x0 -= 4.8; x1 += 4.8
+		"tower": x0 -= 3.4
+		"L", "U": z1 = d + 6.0
+		"T": z0 = -d - 6.0
+	return Rect2i(floori(x0) - 1, floori(z0) - 1, ceili(x1 - x0) + 3, ceili(z1 - z0) + 3)
+
+## Cells a ruin covers: the room row behind (north of) the Unown portal.
+static func ruin_box(rooms: int) -> Rect2i:
+	if rooms == 0: return Rect2i(-5, -5, 11, 11)
+	var span := 4.0 + rooms * 3.0
+	var hx := maxf(span * 0.5 + 1.5, 5.0)
+	return Rect2i(-ceili(hx), -ceili(span * 0.4 + 6.0 + span * 0.45 + 1.5), ceili(hx) * 2 + 1, ceili(span * 0.85 + 7.5 + 5.0) + 1)
+
+func _site_style(k: int, ruin: bool) -> String:
+	var g := ground_at(k)
+	if ruin and is_volcanic(): return "volcanic"
+	match g:
+		"cold": return "snow"
+		"desert": return "desert"
+		"forest": return ("jungle" if temp[k] > 0.55 else "temperate") if ruin else ("swamp" if moist[k] > 0.7 else "temperate")
+		"beach": return "jungle" if ruin else "tropical"
+	if not ruin and temp[k] > 0.62: return "tropical"
+	return "temperate"
+
 func _sites() -> void:
+	site_rect.clear()
+	site_plan.clear()
+	var mansion_roll := rng.randf()
 	var picks := []
-	var _mansion_roll := rng.randf()
-	if rng.randf() < 0.5 and WorldSettings.val("structures"): picks.append(["ruins", 4, 4])
-	for p in picks:
-		var found: Array[Vector2i] = []
-		for j in range(12, SIZE - 12, 3):
-			for i in range(12, SIZE - 12, 3):
-				var k := j * SIZE + i
-				if levels[k] < 0.35 or water_kind[k] != 0 or Vector2(i, j).distance_to(spawn) < 45.0: continue
-				# Flat footprint, and gentle ground all round it so it's easy
-				# to walk up to and into (no cliffs or slopes at the door).
-				var ok := true
-				for dj in range(-p[2] - 5, p[2] + 6):
-					for di in range(-p[1] - 5, p[1] + 6):
-						var q := k + dj * SIZE + di
-						var inner: bool = absi(dj) <= p[2] + 1 and absi(di) <= p[1] + 1
-						if absf(heights[q] - heights[k]) > (0.2 if inner else 0.7) or (inner and water_kind[q] != 0):
-							ok = false
-							break
-					if not ok: break
-				if not ok: continue
-				for c in caves:
-					if Vector2(c).distance_to(Vector2(i, j)) < 14.0: ok = false
-				for s in sites:
-					if Vector2(sites[s]).distance_to(Vector2(i, j)) < 30.0: ok = false
-				if ok: found.append(Vector2i(i, j))
-		if not found.is_empty(): sites[p[0]] = found[rng.randi() % found.size()]
+	if mansion_roll < 0.4 and WorldSettings.val("structures"):
+		var size := rng.randi() % 3
+		var layout: String = MANOR_LAYOUTS[rng.randi() % MANOR_LAYOUTS.size()]
+		# Biggest first, then smaller, then a plain block.
+		var tries := []
+		for sz in range(size, -1, -1): tries.append(["mansion", manor_box(sz, layout), [sz, layout]])
+		if layout != "block": tries.append(["mansion", manor_box(0, "block"), [0, "block"]])
+		picks.append(tries)
+	if rng.randf() < 0.5 and WorldSettings.val("structures"):
+		var rooms := rng.randi_range(2, 3)
+		picks.append([["ruins", ruin_box(rooms), [rooms]], ["ruins", ruin_box(2), [2]], ["ruins", ruin_box(0), [0]]])
+	for tries in picks:
+		for p in tries:
+			var name: String = p[0]
+			var bx: Rect2i = p[1]
+			var found: Array[Vector2i] = []
+			for j in range(14, SIZE - 14, 3):
+				for i in range(14, SIZE - 14, 3):
+					var k := j * SIZE + i
+					if levels[k] < 0.35 or water_kind[k] != 0 or Vector2(i, j).distance_to(spawn) < 45.0: continue
+					if i + bx.position.x - 6 < 1 or j + bx.position.y - 6 < 1 or i + bx.end.x + 6 >= SIZE - 1 or j + bx.end.y + 6 >= SIZE - 1: continue
+					# Flat footprint, and gentle ground all round it so it's easy
+					# to walk up to and into (no cliffs or slopes at the door).
+					var ok := true
+					for dj in range(bx.position.y - 5, bx.end.y + 5):
+						for di in range(bx.position.x - 5, bx.end.x + 5):
+							var q := k + dj * SIZE + di
+							var inner: bool = dj >= bx.position.y and dj < bx.end.y and di >= bx.position.x and di < bx.end.x
+							if absf(heights[q] - heights[k]) > ((0.45 if name == "ruins" else 0.25) if inner else 0.7) or (inner and water_kind[q] != 0):
+								ok = false
+								break
+						if not ok: break
+					if not ok: continue
+					for c in caves:
+						if Vector2(c).distance_to(Vector2(i, j)) < 14.0 + bx.size.length() * 0.5: ok = false
+					for s in site_rect:
+						if Rect2i(site_rect[s]).grow(8).intersects(Rect2i(bx.position + Vector2i(i, j), bx.size)): ok = false
+					if ok: found.append(Vector2i(i, j))
+			if found.is_empty(): continue
+			var at := found[rng.randi() % found.size()]
+			sites[name] = at
+			site_rect[name] = Rect2i(bx.position + at, bx.size)
+			var k := at.y * SIZE + at.x
+			site_plan[name] = [_site_style(k, name == "ruins")] + p[2]
+			break
 
 # --- Articuno's Frozen Spire ----------------------------------------------
 

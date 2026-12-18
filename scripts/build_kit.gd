@@ -214,6 +214,7 @@ var chimney_base := true
 var window_back := true
 static var mats := {}
 var rng := RandomNumberGenerator.new()
+var decor: Node3D = null   # when set, small bits (no collision) go here
 
 func mat(pal: String, pat := 0, axis := Vector3.UP, moss := 0.0, snow := 0.0, acc := Color(0.55, 0.25, 0.17)) -> ShaderMaterial:
 	if fresh:
@@ -824,7 +825,7 @@ func ruin(r: Node3D, biome: String, rooms: int) -> float:
 	var sty: Dictionary = RUIN[biome]
 	var st: String = sty.stone
 	var span := 4.0 + rooms * 3.0
-	base_dirt(r, Vector2(span * 0.6 + 1.0, span * 0.45 + 1.0), sty.base)
+	base_dirt(decor if decor != null else r, Vector2(span * 0.6 + 1.0, span * 0.45 + 1.0), sty.base)
 	var lift := 0.0
 	if sty.get("steps", false):
 		for i in 3:
@@ -856,12 +857,13 @@ func ruin(r: Node3D, biome: String, rooms: int) -> float:
 			else:
 				cyl(r, Vector3(px, lift + tall * 0.5, span * 0.4), 0.28, tall, mat(st, 1, Vector3.UP, sty.moss), Vector3(j(3), 0, j(3)), -1.0, 8)
 				box(r, Vector3(px, lift + 0.1, span * 0.4), Vector3(0.8, 0.2, 0.8), mat(st, 1, Vector3.UP, sty.moss))
-	for i in 18: lump(r, Vector3(rng.randf_range(-span * 0.7, span * 0.7), lift * 0.0 + 0.05, rng.randf_range(-span * 0.6, span * 0.6)), rng.randf_range(0.12, 0.35), mat(st, 1, Vector3.UP, sty.moss))
+	var dr: Node3D = decor if decor != null else r
+	for i in 18: lump(dr, Vector3(rng.randf_range(-span * 0.7, span * 0.7), lift * 0.0 + 0.05, rng.randf_range(-span * 0.6, span * 0.6)), rng.randf_range(0.12, 0.35), mat(st, 1, Vector3.UP, sty.moss))
 	if sty.get("vines", false):
-		for i in 60: lump(r, Vector3(rng.randf_range(-span * 0.55, span * 0.55), lift + rng.randf_range(0.2, 2.6), rng.randf_range(-span * 0.4, span * 0.4)), rng.randf_range(0.15, 0.35), mat("turf", 7))
+		for i in 60: lump(dr, Vector3(rng.randf_range(-span * 0.55, span * 0.55), lift + rng.randf_range(0.2, 2.6), rng.randf_range(-span * 0.4, span * 0.4)), rng.randf_range(0.15, 0.35), mat("turf", 7))
 	if sty.has("snow"):
-		for i in 12: cyl(r, Vector3(rng.randf_range(-span * 0.6, span * 0.6), 0.1, rng.randf_range(-span * 0.5, span * 0.5)), 0.15, 0.22, mat("snow", 7), Vector3.ZERO, rng.randf_range(0.4, 0.8), 8)
-	for i in 14: cyl(r, Vector3(rng.randf_range(-span * 0.5, span * 0.5), lift + 0.15, rng.randf_range(-span * 0.35, span * 0.35)), 0.0, 0.32, mat("grass" if biome != "desert" else "sand", 7), Vector3(j(12), 0, j(12)), 0.1, 5)
+		for i in 12: cyl(dr, Vector3(rng.randf_range(-span * 0.6, span * 0.6), 0.1, rng.randf_range(-span * 0.5, span * 0.5)), 0.15, 0.22, mat("snow", 7), Vector3.ZERO, rng.randf_range(0.4, 0.8), 8)
+	for i in 14: cyl(dr, Vector3(rng.randf_range(-span * 0.5, span * 0.5), lift + 0.15, rng.randf_range(-span * 0.35, span * 0.35)), 0.0, 0.32, mat("grass" if biome != "desert" else "sand", 7), Vector3(j(12), 0, j(12)), 0.1, 5)
 	return span / 9.5
 
 const SETS := [
@@ -1274,3 +1276,158 @@ func make(f: Callable) -> ArrayMesh:
 	var m := bake(r)
 	r.free()
 	return m
+
+# ---- the mansion in the world: a hall you walk into ------------------------
+
+## Manor for the game. The main wing's ground floor is a hollow hall with a
+## floor and old furniture; everything above it (upper floors, roof, side
+## wings, porch roof) is in "up" and lifts away inside, like house roofs.
+## The hall's four walls are separate ("faces": S N E W) so the ones
+## between the camera and you can hide. Door faces +z.
+## Returns {low, up, faces, decor, hall (Rect2 local), door (Vector3),
+## statue, shelves}.
+func manor_game(style: String, size: int, layout: String) -> Dictionary:
+	var sty: Dictionary = STY[style].duplicate()
+	sty.erase("stilts")
+	var W: float = [9.0, 12.0, 15.0][size]
+	var D: float = [6.0, 7.0, 8.0][size]
+	var F: int = [2, 2, 3][size]
+	var sh := 2.7
+	var low := Node3D.new(); var up := Node3D.new(); var dec := Node3D.new()
+	var faces: Array = []
+	for i in 4: faces.append(Node3D.new())
+	base_dirt(dec, Vector2(W * 0.75 + 3.0, D + 4.0), sty.base)
+	var dx := -W * 0.25 if layout == "L" else 0.0
+	var wm := mat(sty.wall[0], sty.wall[1], Vector3.UP, sty.moss * 0.5, 0.0, Color(0.55, 0.3, 0.2))
+	var inner := mat("oldwood" if style != "desert" else "adobe", 0 if style != "desert" else 2, Vector3.UP)
+	var t := 0.25
+	# Hall walls, outer surface on the footprint edge.
+	var fdef := [[Vector3(0, 0, D * 0.5), 0.0, W], [Vector3(0, 0, -D * 0.5), 180.0, W], [Vector3(W * 0.5, 0, 0), 90.0, D], [Vector3(-W * 0.5, 0, 0), -90.0, D]]
+	for fi in 4:
+		var fn := Node3D.new(); fn.position = fdef[fi][0]; fn.rotation_degrees.y = fdef[fi][1]; faces[fi].add_child(fn)
+		var L: float = fdef[fi][2]
+		var segs := [[-L * 0.5, L * 0.5]]
+
+		if fi == 0:
+			segs = [[-L * 0.5, dx - 0.65], [dx + 0.65, L * 0.5]]
+			box(fn, Vector3(dx, 2.45, -t * 0.5), Vector3(1.3, sh - 2.2 + 0.0, t), wm)
+			box(fn, Vector3(dx, 2.45, -t - 0.02), Vector3(1.3, sh - 2.2, 0.04), inner)
+			door(fn, Vector3(dx - 0.55, 0.0, 0.0), 1.1, 2.2, -70, "darkwood")
+		for sg in segs:
+			var a: float = sg[0]; var b: float = sg[1]
+			box(fn, Vector3((a + b) * 0.5, sh * 0.5, -t * 0.5), Vector3(b - a, sh, t), wm)
+			box(fn, Vector3((a + b) * 0.5, sh * 0.5, -t - 0.02), Vector3(b - a - 0.04, sh, 0.04), inner)
+		# Ground floor windows.
+		var cnt := maxi(int(L / 2.0), 1)
+		for i in cnt:
+			var x := -L * 0.5 + (i + 0.5) * L / cnt
+			if fi == 0 and absf(x - dx) < 1.1: continue
+			var y := 1.45
+			if sty.wall[0] == "adobe":
+				box(fn, Vector3(x, y, 0.0), Vector3(0.75, 1.3, 0.1), mat("dark", 6))
+				box(fn, Vector3(x, y + 0.72, 0.06), Vector3(1.0, 0.14, 0.12), mat("wood", 0, Vector3.RIGHT))
+				continue
+			box(fn, Vector3(x, y, 0.02), Vector3(0.8, 1.2, 0.06), mat("glass", 6))
+			box(fn, Vector3(x, y + 0.66, 0.06), Vector3(1.0, 0.12, 0.1), mat(sty.trim))
+			box(fn, Vector3(x, y - 0.64, 0.07), Vector3(0.95, 0.08, 0.14), mat(sty.trim))
+			box(fn, Vector3(x, y, -t - 0.03), Vector3(0.8, 1.2, 0.03), mat("glass", 6))
+	# Plinth (stays when walls hide), floor.
+	var pm := mat(sty.foot, 1, Vector3.UP, sty.moss)
+	box(low, Vector3(-W * 0.25 + dx * 0.5 - 0.33, 0.15, D * 0.5 - 0.1), Vector3(W * 0.5 + dx - 0.65 + 0.2, 0.3, 0.4), pm)
+	box(low, Vector3(W * 0.25 + dx * 0.5 + 0.33, 0.15, D * 0.5 - 0.1), Vector3(W * 0.5 - dx - 0.65 + 0.2, 0.3, 0.4), pm)
+	box(low, Vector3(0, 0.15, -D * 0.5 + 0.1), Vector3(W + 0.2, 0.3, 0.4), pm)
+	for sx in [-1, 1]: box(low, Vector3(sx * (W * 0.5 - 0.1), 0.15, 0), Vector3(0.4, 0.3, D + 0.2), pm)
+	box(low, Vector3(0, 0.03, 0), Vector3(W - 0.3, 0.06, D - 0.3), mat("oldwood", 0, Vector3.RIGHT, 0.0))
+	# Upper floors and roof of the hall.
+	var h := F * sh
+	if F > 1:
+		var ub := Node3D.new(); up.add_child(ub)
+		box(ub, Vector3(0, sh + (h - sh) * 0.5, 0), Vector3(W, h - sh, D), wm)
+		for f in range(1, F + 1): box(ub, Vector3(0, f * sh - 0.05, 0), Vector3(W + 0.12, 0.14, D + 0.12), mat(sty.trim))
+		for face in fdef:
+			var fn := Node3D.new(); fn.position = face[0]; fn.rotation_degrees.y = face[1]; ub.add_child(fn)
+			var L: float = face[2]
+			var cnt := maxi(int(L / 2.0), 1)
+			for f in range(1, F):
+				for i in cnt:
+					var x := -L * 0.5 + (i + 0.5) * L / cnt
+					var y := f * sh + 1.45
+					if sty.wall[0] == "adobe":
+						box(fn, Vector3(x, y, 0.0), Vector3(0.75, 1.3, 0.1), mat("dark", 6))
+						continue
+					box(fn, Vector3(x, y, 0.02), Vector3(0.8, 1.2, 0.06), mat("glass", 6))
+					box(fn, Vector3(x, y + 0.66, 0.06), Vector3(1.0, 0.12, 0.1), mat(sty.trim))
+					if sty.moss > 0.2 and rng.randf() < 0.3:
+						for k in 3: box(fn, Vector3(x, y - 0.35 + k * 0.33, 0.1), Vector3(1.0, 0.15, 0.04), mat("oldwood", 0, Vector3.RIGHT), Vector3(0, 0, j(14)))
+	else:
+		box(up, Vector3(0, sh - 0.05, 0), Vector3(W + 0.12, 0.14, D + 0.12), mat(sty.trim))
+	var rw := W; var rd := D; var yaw := 0.0
+	var rise: float = rd * 0.5 * sty.pitch
+	var rm := mat(sty.roof[0], sty.roof[1], Vector3.ZERO, sty.moss, sty.get("snow", 0.0))
+	_mi(up, roof_mesh(rw, rd, rise, sty.hip, 0.5), Vector3(0, h, 0), Vector3(0, yaw, 0), rm)
+	if not sty.hip:
+		for sx in [-1, 1]:
+			slab(up, PackedVector2Array([Vector2(-rd * 0.5, 0), Vector2(rd * 0.5, 0), Vector2(0, rise)]), 0.2, Vector3(sx * (rw * 0.5 - 0.1), h, 0), Vector3(0, 90, 0), wm)
+	# Side wings: whole, outside the hall, lifted away with the roof.
+	match layout:
+		"L": wing(up, Vector3(W * 0.5 - 2.5, 0, D * 0.5 + 3.0), 5.0, 6.0, F, sty)
+		"T": wing(up, Vector3(0, 0, -D * 0.5 - 3.0), 5.0, 6.0, maxi(F - 1, 1), sty)
+		"U":
+			for sx in [-1, 1]: wing(up, Vector3(sx * (W * 0.5 - 1.9), 0, D * 0.5 + 2.75), 3.8, 5.5, maxi(F - 1, 1), sty)
+		"tower": wing(up, Vector3(-W * 0.5 - 1.7, 0, D * 0.5 - 1.2), 3.4, 3.4, F + 1, sty, true)
+		"wings":
+			for sx in [-1, 1]: wing(up, Vector3(sx * (W * 0.5 + 2.4), 0, 0.5), 4.8, D - 1.5, maxi(F - 1, 1), sty)
+	# Porch: posts stay, its roof lifts.
+	if sty.get("veranda", false):
+		box(low, Vector3(dx, 0.08, D * 0.5 + 1.2), Vector3(minf(W, 6.0), 0.12, 2.4), mat("oldwood", 0, Vector3.RIGHT, sty.moss))
+		for px in [-2.6, 2.6]: cyl(low, Vector3(dx + px, 1.35, D * 0.5 + 2.3), 0.08, 2.7, mat(sty.trim), Vector3.ZERO, -1.0, 6)
+		box(up, Vector3(dx, 2.75, D * 0.5 + 1.3), Vector3(6.4, 0.1, 2.8), mat(sty.roof[0], sty.roof[1], Vector3.UP, sty.moss), Vector3(-12, 0, 0))
+	elif style in ["temperate", "swamp", "snow"]:
+		for px in [-1.4, 1.4]: cyl(low, Vector3(dx + px, 1.3, D * 0.5 + 1.4), 0.09, 2.6, mat(sty.trim), Vector3.ZERO, -1.0, 6)
+		box(up, Vector3(dx, 2.75, D * 0.5 + 0.9), Vector3(3.4, 0.1, 1.6), mat(sty.roof[0], sty.roof[1], Vector3.UP, sty.moss), Vector3(-14, 0, 0))
+	if style != "desert" and style != "tropical":
+		var ch := 1 + size
+		for i in ch:
+			var cx := -W * 0.35 + i * W * 0.7 / maxi(ch - 1, 1)
+			var ctop: float = h + rise * 0.5 + 1.0
+			box(up, Vector3(cx, ctop * 0.5, -D * 0.25), Vector3(0.7, ctop, 0.7), mat(sty.foot, 1, Vector3.UP, sty.moss))
+	# Ivy on the front: low on the hall face, high on the upper floors.
+	if sty.moss > 0.2:
+		for i in 50:
+			var x := rng.randf_range(-W * 0.5, W * 0.5)
+			var y := rng.randf_range(0.3, F * 2.4) * rng.randf()
+			if absf(x - dx) < 0.8 and y < 2.3: continue
+			lump(faces[0] if y < sh else up, Vector3(x, y, D * 0.5 + 0.12), rng.randf_range(0.12, 0.28), mat("grass", 7))
+	if style == "desert":
+		for i in 4: lump(dec, Vector3(rng.randf_range(-W * 0.5, W * 0.5), 0.25, D * 0.5 + rng.randf_range(0.8, 1.6)), 0.3, mat("terracotta", 6))
+	if style == "snow":
+		for i in 10: cyl(dec, Vector3(rng.randf_range(-W * 0.6, W * 0.6), 0.1, rng.randf_range(D * 0.5 + 1.0, D + 2.0) * (1 if rng.randf() < 0.6 else -1)), 0.15, 0.22, mat("snow", 7), Vector3.ZERO, rng.randf_range(0.4, 0.8), 8)
+	# Old furniture along the back wall.
+	var was_fresh := fresh; var was_in := indoor
+	fresh = false; indoor = true
+	var fx := []
+	for i in 4:
+		var x := -W * 0.5 + 1.2 + i * (W - 2.4) / 3.0
+		if absf(x) < 1.6: continue
+		var fnode := Node3D.new(); fnode.position = Vector3(x, 0.06, -D * 0.5 + 0.75); low.add_child(fnode)
+		var pick := rng.randi() % 3
+		match pick:
+			0: f_shelf(fnode, rng.randi() % 3)
+			1: f_dresser(fnode, rng.randi() % 3)
+			2: f_clock(fnode, rng.randi() % 3)
+		fnode.scale = Vector3.ONE * 0.9
+		fx.append(Vector3(x, 0, -D * 0.5 + 0.75))
+	var cnode := Node3D.new(); cnode.position = Vector3(0, 0.07, 0.4); low.add_child(cnode)
+	carpet_col = ["red", "blue", "green"][rng.randi() % 3]
+	f_carpet(cnode, 0)
+	fresh = was_fresh; indoor = was_in
+	return {"low": low, "up": up, "faces": faces, "decor": dec, "hall": Rect2(-W * 0.5, -D * 0.5, W, D),
+		"statue": Vector3(0, 0.06, -D * 0.5 + 1.6), "shelves": fx, "sh": sh}
+
+## Ruin for the game: walls (solid) and decor apart.
+func ruin_game(biome: String, rooms: int) -> Dictionary:
+	var r := Node3D.new(); var dec := Node3D.new()
+	decor = dec
+	var span := ruin(r, biome, rooms)
+	decor = null
+	return {"solid": r, "decor": dec, "span": 4.0 + rooms * 3.0, "scale": span}

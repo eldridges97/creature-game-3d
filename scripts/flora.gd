@@ -209,8 +209,9 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	_plant_clusters(gen, seed_value, spots, solid)
 	# The 3D trees are big: keep them a crown's width off the landmarks.
 	var by_site := func(p: Vector3) -> bool:
-		for st in gen.sites:
-			if Vector2(p.x, p.z).distance_to(Vector2(gen.sites[st]) + Vector2(0.5, 0.5)) < 10.0: return true
+		for st in gen.site_rect:
+			var rr := Rect2(gen.site_rect[st]).grow(4.0)
+			if rr.has_point(Vector2(p.x, p.z)): return true
 		return false
 	if not gen.sites.is_empty():
 		for name: String in spots.keys():
