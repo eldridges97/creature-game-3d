@@ -1964,11 +1964,14 @@ func _sites() -> void:
 			for i in range(12, SIZE - 12, 3):
 				var k := j * SIZE + i
 				if levels[k] < 0.35 or water_kind[k] != 0 or Vector2(i, j).distance_to(spawn) < 45.0: continue
+				# Flat footprint, and gentle ground all round it so it's easy
+				# to walk up to and into (no cliffs or slopes at the door).
 				var ok := true
-				for dj in range(-p[2] - 1, p[2] + 2):
-					for di in range(-p[1] - 1, p[1] + 2):
+				for dj in range(-p[2] - 5, p[2] + 6):
+					for di in range(-p[1] - 5, p[1] + 6):
 						var q := k + dj * SIZE + di
-						if absf(heights[q] - heights[k]) > 0.25 or water_kind[q] != 0:
+						var inner: bool = absi(dj) <= p[2] + 1 and absi(di) <= p[1] + 1
+						if absf(heights[q] - heights[k]) > (0.2 if inner else 0.7) or (inner and water_kind[q] != 0):
 							ok = false
 							break
 					if not ok: break

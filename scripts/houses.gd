@@ -19,7 +19,8 @@ var main: Node
 var roofs := Node3D.new()
 var cells := {}         # Vector2i -> piece name
 var mats := {}
-var walls := {}        # Vector2i -> wall meshes (faded when they hide you inside)
+var walls := {}        # Vector2i -> wall meshes (hidden when they block the view inside)
+var stubs := {}        # Vector2i -> short wall base shown while the wall is hidden
 
 func _ready() -> void:
 	add_child(roofs)
@@ -59,6 +60,8 @@ func place(name: String, at: Vector3) -> bool:
 	match piece:
 		"WALL", "WINDOW":
 			walls[cell] = [_box(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 1), _mat("res://assets/house/house_window1.png" if piece == "WINDOW" else tex), self)]
+			stubs[cell] = _box(c + Vector3(0, 0.15, 0), Vector3(1, 0.3, 1), _mat(tex if piece == "WALL" else "res://assets/house/%s_wall.png" % style), self)
+			stubs[cell].visible = false
 			_solid(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 1))
 		"DOOR":
 			# A door in its frame: walk through.
@@ -174,3 +177,4 @@ func _process(_d: float) -> void:
 		var fade := inside and d.length() < 6.0 and d.dot(to_cam) > 0.25
 		for mi in walls[k]:
 			if is_instance_valid(mi): mi.visible = not fade
+		if stubs.has(k) and is_instance_valid(stubs[k]): stubs[k].visible = fade

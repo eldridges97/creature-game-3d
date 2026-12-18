@@ -13,6 +13,7 @@ uniform float moss = 0.0;
 uniform float snow = 0.0;
 uniform float dirt = 1.0;
 uniform float wear = 1.0;
+instance uniform float tint = 1.0;
 uniform vec3 sun = vec3(-0.45, 0.8, 0.4);
 varying vec3 wn; varying vec3 lp; varying vec3 ln; varying vec3 wp;
 void vertex() { wn = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz; lp = VERTEX; ln = NORMAL; wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -39,6 +40,13 @@ void fragment() {
 	float along = dot(lp, axis);
 	vec3 pv = lp - axis * along;
 	float across = pv.x + pv.y + pv.z;
+	// axis 0: a roof mesh; rows run parallel to each face's eave.
+	if (length(axis) < 0.5) {
+		vec2 hn = length(ln.xz) > 0.05 ? normalize(ln.xz) : vec2(0.0, 1.0);
+		along = dot(lp.xz, hn) / max(abs(ln.y), 0.3);
+		across = dot(lp.xz, vec2(-hn.y, hn.x));
+		uv = vec2(across, along);
+	}
 	vec2 px = floor(uv * 10.67) + 0.5;
 	float g = h21(px);
 	vec3 c = band == 3 ? c3 : (band == 2 ? c2 : (band == 1 ? c1 : c0));
@@ -99,6 +107,16 @@ void fragment() {
 		if (f < 0.3) c = c0;
 		else if (h21(vec2(id, 9.0)) > 0.6 && band < 3) c = band == 2 ? c3 : (band == 1 ? c2 : c1);
 		if (mod(floor(along * 10.67), 14.0) < 1.0) c = acc;
+	} else if (pat == 8) {
+		// Lap siding: boards by height, joints staggered.
+		float row = floor(lp.y * 10.67 / 2.5);
+		float f = fract(lp.y * 10.67 / 2.5);
+		float seg = floor((lp.x + lp.z) * 10.67 / 22.0 + h21(vec2(row, 1.0)) * 3.0);
+		float id = h21(vec2(row, seg));
+		int b = clamp(band + (id > 0.8 ? 1 : (id < 0.2 ? -1 : 0)), 0, 3);
+		c = b == 3 ? c3 : (b == 2 ? c2 : (b == 1 ? c1 : c0));
+		if (f < 0.3) c = c0 * 0.8;
+		if (wear > 0.5 && id < 0.04) c = c0 * 0.5;
 	} else if (pat == 7) {
 		vec3 v = vor(px / 2.5);
 		int b = clamp(band + (v.z > 0.75 ? 1 : (v.z < 0.2 ? -1 : 0)), 0, 3);
@@ -107,12 +125,12 @@ void fragment() {
 	// Weather: dirt splashed up from the ground, moss and snow on top faces.
 	float lo = wp.y + (h21(floor(wp.xz * 10.67)) - 0.5) * 0.25;
 	if (dirt > 0.0 && lo < 0.35) c = mix(c, lin(vec3(0.2, 0.15, 0.1)), 0.45 * dirt);
-	vec3 mv = vor(floor(vec2(wp.x, wp.z + wp.y) * 10.67) / 2.2);
+	vec3 mv = vor(px / 2.2 + floor(wp.xz * 0.3) * 7.0);
 	float up = n.y + (mv.z - 0.5) * 0.5;
 	if (moss > 0.0 && up > 0.45 && mv.z < moss * 0.9 && mv.x < 0.45) c = band >= 3 ? lin(vec3(0.22, 0.3, 0.12)) : (band >= 1 ? lin(vec3(0.15, 0.22, 0.09)) : lin(vec3(0.09, 0.14, 0.06)));
-	if (snow > 0.0 && up > 1.0 - snow) c = band >= 2 ? vec3(0.95, 0.97, 1.0) : lin(vec3(0.74, 0.8, 0.9));
+	if (snow > 0.0 && up > 1.0 - snow && (vor(px / 7.0).z > 0.25 || up > 0.9)) c = band >= 2 ? vec3(0.95, 0.97, 1.0) : lin(vec3(0.74, 0.8, 0.9));
 	if (pat != 4 && g > 0.95) c = mix(c, c0, 0.4);
-	ALBEDO = c;
+	ALBEDO = c * tint;
 }
 """
 const OUT := """
@@ -139,6 +157,14 @@ const P := {
 	"siding": [Color(0.2, 0.24, 0.22), Color(0.31, 0.36, 0.33), Color(0.41, 0.46, 0.42), Color(0.5, 0.55, 0.5)],
 	"reed": [Color(0.42, 0.4, 0.2), Color(0.6, 0.58, 0.31), Color(0.72, 0.7, 0.41), Color(0.82, 0.8, 0.53)],
 	"turf": [Color(0.16, 0.22, 0.1), Color(0.22, 0.3, 0.13), Color(0.29, 0.37, 0.16), Color(0.36, 0.44, 0.2)],
+	"terracotta": [Color(0.42, 0.17, 0.1), Color(0.6, 0.27, 0.15), Color(0.74, 0.38, 0.22), Color(0.84, 0.5, 0.32)],
+	"whitewash": [Color(0.55, 0.55, 0.5), Color(0.72, 0.72, 0.66), Color(0.84, 0.84, 0.78), Color(0.93, 0.93, 0.88)],
+	"sandstone": [Color(0.52, 0.42, 0.26), Color(0.7, 0.58, 0.38), Color(0.82, 0.71, 0.5), Color(0.9, 0.82, 0.62)],
+	"basalt": [Color(0.1, 0.1, 0.11), Color(0.17, 0.17, 0.19), Color(0.25, 0.25, 0.27), Color(0.33, 0.33, 0.35)],
+	"junglestone": [Color(0.24, 0.27, 0.22), Color(0.36, 0.4, 0.33), Color(0.47, 0.51, 0.42), Color(0.57, 0.61, 0.5)],
+	"sand": [Color(0.62, 0.52, 0.34), Color(0.76, 0.66, 0.46), Color(0.86, 0.77, 0.57), Color(0.92, 0.85, 0.67)],
+	"ash": [Color(0.2, 0.19, 0.19), Color(0.3, 0.28, 0.28), Color(0.39, 0.37, 0.36), Color(0.47, 0.45, 0.44)],
+	"swampmud": [Color(0.17, 0.17, 0.1), Color(0.25, 0.25, 0.14), Color(0.33, 0.33, 0.19), Color(0.4, 0.4, 0.24)],
 	"grass": [Color(0.18, 0.29, 0.13), Color(0.26, 0.4, 0.18), Color(0.34, 0.5, 0.22), Color(0.42, 0.58, 0.27)],
 	"snow": [Color(0.6, 0.66, 0.78), Color(0.78, 0.83, 0.92), Color(0.9, 0.93, 0.98), Color(0.98, 0.99, 1.0)],
 	"ice": [Color(0.45, 0.62, 0.75), Color(0.6, 0.77, 0.87), Color(0.74, 0.87, 0.95), Color(0.88, 0.95, 1.0)],
@@ -266,7 +292,8 @@ func stone_wall(par: Node3D, x0: float, x1: float, top: float, holes: Array, pal
 				if cx > ho[0] and cx < ho[1] and y + hgt * 0.5 > ho[2] and y + hgt * 0.5 < ho[3]: hole = true
 			var lim := top - broken * (0.5 + 0.5 * sin(cx * 2.3 + 1.0)) * top
 			if not hole and y < lim:
-				box(par, Vector3(cx, y + hgt * 0.5, j(0.03)), Vector3(minf(w, x1 - x + 0.1) - 0.03, hgt - 0.03, 0.32 + j(0.04)), mat(pal, 1, Vector3.UP, moss), Vector3(j(2), j(3), j(2)))
+				var sb := box(par, Vector3(cx, y + hgt * 0.5, j(0.03)), Vector3(minf(w, x1 - x + 0.1) - 0.03, hgt - 0.03, 0.32 + j(0.04)), mat(pal, 6, Vector3.UP, moss), Vector3(j(2), j(3), j(2)))
+				sb.set_instance_shader_parameter("tint", rng.randf_range(0.82, 1.1))
 			x += w
 		y += hgt
 		row += 1
@@ -351,8 +378,8 @@ func door(par: Node3D, pos: Vector3, w: float, h: float, open: float, pal := "wo
 		box(d, Vector3(w * 0.5, y, 0.05), Vector3(w * 0.95, 0.1, 0.04), mat("darkwood", 0, Vector3.RIGHT))
 	box(d, Vector3(w * 0.5, h * 0.5, 0.05), Vector3(0.09, h * 0.85, 0.04), mat("darkwood", 0, Vector3.UP), Vector3(0, 0, rad_to_deg(atan2(w, h - 0.6))))
 
-func base_dirt(par: Node3D, r: Vector2) -> void:
-	var c := cyl(par, Vector3(0, 0.005, 0), 1.0, 0.01, mat("mud", 7), Vector3.ZERO, -1.0, 12)
+func base_dirt(par: Node3D, r: Vector2, pal := "mud") -> void:
+	var c := cyl(par, Vector3(0, 0.005, 0), 1.0, 0.01, mat(pal, 7), Vector3.ZERO, -1.0, 12)
 	c.scale = Vector3(r.x, 1, r.y)
 	for i in 14:
 		var a := rng.randf() * TAU
@@ -594,6 +621,216 @@ func b_ruin(r: Node3D) -> void:
 	for i in 14: lump(r, Vector3(rng.randf_range(-2.8, 2.8), 0.05, rng.randf_range(-2.4, 2.4)), rng.randf_range(0.12, 0.3), mat("warmstone", 1, Vector3.UP, 0.5))
 	for i in 20: cyl(r, Vector3(rng.randf_range(-2.0, 2.0), 0.15, rng.randf_range(-1.5, 1.5)), 0.0, 0.32, mat("grass", 7), Vector3(j(12), 0, j(12)), 0.1, 5)
 
+
+# ---- world structures: manors and ruins -------------------------------------
+
+## Clockwise-front triangle with a flat normal facing `out`.
+func tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, out: Vector3) -> void:
+	if (b - a).cross(c - a).dot(out) > 0.0:
+		var t := b; b = c; c = t
+	st.set_normal(-(b - a).cross(c - a).normalized())
+	st.add_vertex(a); st.add_vertex(b); st.add_vertex(c)
+
+## Roof over w (x) by d (z): ridge along x. Hip slopes the ends too.
+func roof_mesh(w: float, d: float, rise: float, hip: bool, o: float) -> ArrayMesh:
+	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var sl := rise / (d * 0.5)
+	var ey := -o * sl
+	var hx := w * 0.5 + o; var hz := d * 0.5 + o
+	var rx := maxf(w * 0.5 - d * 0.5, 0.0) if hip else hx
+	for th in [0.0, 0.12]:
+		var e := [Vector3(-hx, ey - th, hz), Vector3(hx, ey - th, hz), Vector3(hx, ey - th, -hz), Vector3(-hx, ey - th, -hz)]
+		var r0 := Vector3(-rx, rise - th, 0); var r1 := Vector3(rx, rise - th, 0)
+		var sg := 1.0 if th == 0.0 else -1.0
+		tri(st, e[0], e[1], r1, Vector3(0, 1, 1) * sg); tri(st, e[0], r1, r0, Vector3(0, 1, 1) * sg)
+		tri(st, e[2], e[3], r0, Vector3(0, 1, -1) * sg); tri(st, e[2], r0, r1, Vector3(0, 1, -1) * sg)
+		if hip:
+			tri(st, e[1], e[2], r1, Vector3(1, 1, 0) * sg)
+			tri(st, e[3], e[0], r0, Vector3(-1, 1, 0) * sg)
+	return st.commit()
+
+const STY := {
+	"temperate": {"wall": ["siding", 8], "roof": ["slate", 4], "hip": false, "pitch": 0.75, "foot": "warmstone", "trim": "darkwood", "moss": 0.25, "ground": "grass", "base": "mud"},
+	"snow": {"wall": ["stone", 1], "roof": ["slate", 4], "hip": false, "pitch": 0.95, "foot": "stone", "trim": "darkwood", "moss": 0.0, "snow": 0.4, "ground": "snow", "base": "snow"},
+	"desert": {"wall": ["adobe", 2], "roof": ["terracotta", 4], "hip": true, "pitch": 0.3, "foot": "sandstone", "trim": "wood", "moss": 0.0, "ground": "sand", "base": "sand"},
+	"tropical": {"wall": ["whitewash", 8], "roof": ["thatch", 3], "hip": true, "pitch": 0.6, "foot": "warmstone", "trim": "wood", "moss": 0.1, "ground": "grass", "base": "sand", "veranda": true},
+	"swamp": {"wall": ["darkwood", 8], "roof": ["slate", 4], "hip": false, "pitch": 0.8, "foot": "junglestone", "trim": "bark", "moss": 0.6, "ground": "swampmud", "base": "swampmud", "stilts": true, "lean": true},
+}
+
+## One wing: walls, storey bands, windows, roof. Ridge along the longer side.
+func wing(par: Node3D, at: Vector3, w: float, d: float, floors: int, sty: Dictionary, tower := false) -> void:
+	var n := Node3D.new(); n.position = at; par.add_child(n)
+	var sh := 2.7
+	var h := floors * sh
+	var lift := 1.0 if sty.get("stilts", false) else 0.0
+	var wm := mat(sty.wall[0], sty.wall[1], Vector3.UP, sty.moss * 0.5, 0.0, Color(0.55, 0.3, 0.2))
+	if lift > 0.0:
+		for x in range(int(w / 2.0) + 1):
+			for z in [-1, 1]:
+				cyl(n, Vector3(-w * 0.5 + x * w / int(w / 2.0), lift * 0.5, z * d * 0.45), 0.14, lift + 0.3, mat("bark", 0, Vector3.UP, 0.4))
+	else:
+		box(n, Vector3(0, 0.25, 0), Vector3(w + 0.2, 0.5, d + 0.2), mat(sty.foot, 1, Vector3.UP, sty.moss))
+	box(n, Vector3(0, lift + h * 0.5 + (0.25 if lift == 0.0 else 0.0), 0), Vector3(w, h, d), wm)
+	var y0 := lift + (0.5 if lift == 0.0 else 0.0)
+	for f in range(1, floors + 1):
+		box(n, Vector3(0, y0 + f * sh - 0.05, 0), Vector3(w + 0.12, 0.14, d + 0.12), mat(sty.trim))
+	# Windows on all four sides, each floor.
+	for face in [[Vector3(0, 0, d * 0.5), 0.0, w], [Vector3(0, 0, -d * 0.5), 180.0, w], [Vector3(w * 0.5, 0, 0), 90.0, d], [Vector3(-w * 0.5, 0, 0), -90.0, d]]:
+		var fn := Node3D.new(); fn.position = face[0]; fn.rotation_degrees.y = face[1]; n.add_child(fn)
+		var L: float = face[2]
+		var cnt := maxi(int(L / 2.0), 1)
+		for f in floors:
+			for i in cnt:
+				var x := -L * 0.5 + (i + 0.5) * L / cnt
+				var y := y0 + f * sh + 1.45
+				if f == 0 and face[1] == 0.0 and absf(x) < 0.9 and not tower: continue
+				if sty.wall[0] == "adobe":
+					box(fn, Vector3(x, y, 0.0), Vector3(0.75, 1.3, 0.1), mat("dark", 6))
+					box(fn, Vector3(x, y + 0.72, 0.06), Vector3(1.0, 0.14, 0.12), mat("wood", 0, Vector3.RIGHT))
+					continue
+				box(fn, Vector3(x, y, 0.02), Vector3(0.8, 1.2, 0.06), mat("glass", 6))
+				box(fn, Vector3(x, y + 0.66, 0.06), Vector3(1.0, 0.12, 0.1), mat(sty.trim))
+				box(fn, Vector3(x, y - 0.64, 0.07), Vector3(0.95, 0.08, 0.14), mat(sty.trim))
+				if sty.moss > 0.2 and rng.randf() < 0.3:
+					for k in 3: box(fn, Vector3(x, y - 0.35 + k * 0.33, 0.1), Vector3(1.0, 0.15, 0.04), mat("oldwood", 0, Vector3.RIGHT), Vector3(0, 0, j(14)))
+				elif sty.wall[0] != "stone" or rng.randf() < 0.5:
+					box(fn, Vector3(x - 0.58, y, 0.06), Vector3(0.32, 1.2, 0.05), mat(sty.trim, 0, Vector3.UP), Vector3(0, 0, j(4) if sty.moss > 0.2 else 0.0))
+					box(fn, Vector3(x + 0.58, y, 0.06), Vector3(0.32, 1.2, 0.05), mat(sty.trim, 0, Vector3.UP))
+	# Roof.
+	var top := y0 + h
+	var rw := w; var rd := d; var yaw := 0.0
+	if d > w and not tower:
+		rw = d; rd = w; yaw = 90.0
+	var pitch: float = sty.pitch * (1.6 if tower else 1.0)
+	var rise := rd * 0.5 * pitch
+	var rm := mat(sty.roof[0], sty.roof[1], Vector3.ZERO, sty.moss, sty.get("snow", 0.0))
+	var hip: bool = sty.hip or tower
+	_mi(n, roof_mesh(rw, rd, rise, hip, 0.5), Vector3(0, top, 0), Vector3(0, yaw, 0), rm)
+	if not hip:
+		for sx in [-1, 1]:
+			var g := Node3D.new(); g.position = Vector3(0, top, 0); g.rotation_degrees.y = yaw; n.add_child(g)
+			slab(g, PackedVector2Array([Vector2(-rd * 0.5, 0), Vector2(rd * 0.5, 0), Vector2(0, rise)]), 0.2, Vector3(sx * (rw * 0.5 - 0.1), 0, 0), Vector3(0, 90, 0), wm)
+	if sty.has("snow"):
+		for s2 in [-1, 1]:
+			for i in int(rw / 0.5):
+				var l := rng.randf_range(0.15, 0.5)
+				var p := Vector3(-rw * 0.5 + 0.25 + i * 0.5, top - 0.5 * rise / (rd * 0.5) - l * 0.5 - 0.1, s2 * (rd * 0.5 + 0.48))
+				cyl(n, p.rotated(Vector3.UP, deg_to_rad(yaw)), 0.04, l, mat("ice", 6), Vector3.ZERO, 0.0, 5)
+
+## A manor: style by biome, size and layout picked per seed.
+func manor(r: Node3D, style: String, size: int, layout: String) -> float:
+	var sty: Dictionary = STY[style]
+	var W: float = [9.0, 12.0, 15.0][size]
+	var D: float = [6.0, 7.0, 8.0][size]
+	var F: int = [2, 2, 3][size]
+	base_dirt(r, Vector2(W * 0.75 + 3.0, D + 4.0), sty.base)
+	var body := Node3D.new(); r.add_child(body)
+	if sty.get("lean", false): body.rotation_degrees = Vector3(1.5, 0, -2.0)
+	wing(body, Vector3.ZERO, W, D, F, sty)
+	match layout:
+		"L":
+			wing(body, Vector3(W * 0.5 - 2.5, 0, D * 0.5 + 2.0), 5.0, 6.0, F, sty)
+		"T":
+			wing(body, Vector3(0, 0, -D * 0.5 - 2.5), 5.0, 6.0, maxi(F - 1, 1), sty)
+		"U":
+			for sx in [-1, 1]: wing(body, Vector3(sx * (W * 0.5 - 2.2), 0, D * 0.5 + 2.2), 4.4, 5.5, maxi(F - 1, 1), sty)
+		"tower":
+			wing(body, Vector3(-W * 0.5 - 1.0, 0, D * 0.5 - 1.2), 3.4, 3.4, F + 1, sty, true)
+		"wings":
+			for sx in [-1, 1]: wing(body, Vector3(sx * (W * 0.5 + 2.4), 0, 0.5), 4.8, D - 1.5, maxi(F - 1, 1), sty)
+	# Front door and steps; veranda or porch.
+	var lift := 1.0 if sty.get("stilts", false) else 0.5
+	door(body, Vector3(-0.55, lift, D * 0.5 + 0.06), 1.1, 2.2, -12, "darkwood")
+	for i in 3: box(body, Vector3(0, lift - 0.17 - i * 0.17 + 0.08, D * 0.5 + 0.3 + i * 0.3), Vector3(2.2, 0.17, 0.3), mat(sty.foot, 1, Vector3.UP, sty.moss))
+	if sty.get("veranda", false) or sty.get("stilts", false):
+		var vw := W
+		box(body, Vector3(0, lift + 0.05, D * 0.5 + 1.2), Vector3(vw, 0.12, 2.4), mat("oldwood", 0, Vector3.RIGHT, sty.moss))
+		for i in int(vw / 2.0) + 1:
+			var px := -vw * 0.5 + i * vw / int(vw / 2.0)
+			cyl(body, Vector3(px, lift + 1.35, D * 0.5 + 2.3), 0.08, 2.6, mat(sty.trim), Vector3(j(1.5), 0, j(1.5)), -1.0, 6)
+			if sty.get("stilts", false): cyl(body, Vector3(px, lift * 0.5, D * 0.5 + 2.3), 0.12, lift + 0.2, mat("bark", 0, Vector3.UP, 0.4))
+		box(body, Vector3(0, lift + 2.75, D * 0.5 + 1.3), Vector3(vw + 0.4, 0.1, 2.8), mat(sty.roof[0], sty.roof[1], Vector3.UP, sty.moss), Vector3(-12, 0, 0))
+		box(body, Vector3(0, lift + 0.95, D * 0.5 + 2.35), Vector3(vw, 0.07, 0.07), mat(sty.trim))
+	elif style == "temperate":
+		for px in [-1.4, 1.4]: cyl(body, Vector3(px, 1.6, D * 0.5 + 1.4), 0.09, 2.3, mat(sty.trim), Vector3.ZERO, -1.0, 6)
+		box(body, Vector3(0, 2.85, D * 0.5 + 0.9), Vector3(3.4, 0.1, 1.6), mat(sty.roof[0], sty.roof[1], Vector3.UP, sty.moss), Vector3(-14, 0, 0))
+	# Chimneys (not in the desert), ivy, vines, snow drifts, pots.
+	if style != "desert" and style != "tropical":
+		var ch := 1 + size
+		for i in ch:
+			var cx := -W * 0.35 + i * W * 0.7 / maxi(ch - 1, 1)
+			var ctop: float = 0.5 + F * 2.7 + D * 0.25 * sty.pitch + 1.0
+			box(body, Vector3(cx, ctop * 0.5 + 0.5, -D * 0.25), Vector3(0.7, ctop, 0.7), mat(sty.foot, 1, Vector3.UP, sty.moss))
+	if sty.moss > 0.2:
+		for i in 50:
+			var x := rng.randf_range(-W * 0.5, W * 0.5)
+			lump(body, Vector3(x, rng.randf_range(0.3, F * 2.4) * rng.randf(), D * 0.5 + 0.12), rng.randf_range(0.12, 0.28), mat("grass", 7))
+	if style == "desert":
+		for i in 4: lump(r, Vector3(rng.randf_range(-W * 0.5, W * 0.5), 0.25, D * 0.5 + rng.randf_range(0.8, 1.6)), 0.3, mat("terracotta", 6))
+	if style == "snow":
+		for i in 10: cyl(r, Vector3(rng.randf_range(-W * 0.6, W * 0.6), 0.1, rng.randf_range(-D, D)), 0.15, 0.22, mat("snow", 7), Vector3.ZERO, rng.randf_range(0.4, 0.8), 8)
+	return maxf(W, D) / 7.0 + (0.35 if layout in ["L", "U", "wings", "tower"] else 0.0)
+
+const RUIN := {
+	"temperate": {"stone": "warmstone", "moss": 0.5, "ground": "grass", "base": "mud"},
+	"desert": {"stone": "sandstone", "moss": 0.0, "ground": "sand", "base": "sand", "cols": true, "steps": true},
+	"snow": {"stone": "stone", "moss": 0.0, "snow": 0.5, "ground": "snow", "base": "snow"},
+	"jungle": {"stone": "junglestone", "moss": 0.9, "ground": "grass", "base": "swampmud", "steps": true, "vines": true},
+	"volcanic": {"stone": "basalt", "moss": 0.0, "ground": "ash", "base": "ash", "cols": true},
+}
+
+## A ruin: a few rooms of broken wall, maybe columns and a stepped base.
+func ruin(r: Node3D, biome: String, rooms: int) -> float:
+	var sty: Dictionary = RUIN[biome]
+	var st: String = sty.stone
+	var span := 4.0 + rooms * 3.0
+	base_dirt(r, Vector2(span * 0.6 + 1.0, span * 0.45 + 1.0), sty.base)
+	var lift := 0.0
+	if sty.get("steps", false):
+		for i in 3:
+			var sz := Vector3(span + 2.0 - i * 0.8, 0.3, span * 0.8 + 1.6 - i * 0.8)
+			box(r, Vector3(0, 0.15 + i * 0.3, 0), sz, mat(st, 1, Vector3.UP, sty.moss * 0.6))
+		lift = 0.9
+	var x := -span * 0.5
+	for i in rooms:
+		var rw := rng.randf_range(3.2, 4.4); var rd := rng.randf_range(3.2, 4.6)
+		var c := Vector3(x + rw * 0.5, lift, rng.randf_range(-0.6, 0.6))
+		var h := rng.randf_range(2.2, 3.4)
+		var brk := rng.randf_range(0.3, 0.65)
+		var walls := [[Vector3(-rw * 0.5, 0, rd * 0.5 - 0.15), 0.0, rw, [[rw * 0.5 - 0.5, rw * 0.5 + 0.5, 0.0, 2.0]]], [Vector3(rw * 0.5, 0, -rd * 0.5 + 0.15), 180.0, rw, []],
+			[Vector3(rw * 0.5 - 0.15, 0, rd * 0.5), 90.0, rd, [[rd * 0.5 - 0.5, rd * 0.5 + 0.5, 0.0, 2.0]] if i < rooms - 1 else []], [Vector3(-rw * 0.5 + 0.15, 0, -rd * 0.5), -90.0, rd, []]]
+		for wd in walls:
+			if rng.randf() < 0.15: continue
+			var n := side(r, c + wd[0], wd[1])
+			stone_wall(n, 0, wd[2], h, wd[3], st, sty.moss, brk)
+		# A doorway arch on the front.
+		for sx in [-1, 1]: box(r, c + Vector3(sx * 0.65, 1.15, rd * 0.5), Vector3(0.4, 2.3, 0.45), mat(st, 1, Vector3.UP, sty.moss))
+		if rng.randf() < 0.7: box(r, c + Vector3(0, 2.45, rd * 0.5), Vector3(1.8, 0.35, 0.5), mat(st, 1, Vector3.UP, sty.moss), Vector3(0, 0, j(4)))
+		x += rw - 0.3
+	if sty.get("cols", false):
+		for i in 6:
+			var px := -span * 0.5 + i * span / 5.0
+			var tall := rng.randf_range(0.6, 3.2)
+			if rng.randf() < 0.25:
+				cyl(r, Vector3(px, lift + 0.28, span * 0.4 + 1.2), 0.28, 2.6, mat(st, 1, Vector3.UP, sty.moss), Vector3(90, rng.randf() * 180, 0), -1.0, 8)
+			else:
+				cyl(r, Vector3(px, lift + tall * 0.5, span * 0.4), 0.28, tall, mat(st, 1, Vector3.UP, sty.moss), Vector3(j(3), 0, j(3)), -1.0, 8)
+				box(r, Vector3(px, lift + 0.1, span * 0.4), Vector3(0.8, 0.2, 0.8), mat(st, 1, Vector3.UP, sty.moss))
+	for i in 18: lump(r, Vector3(rng.randf_range(-span * 0.7, span * 0.7), lift * 0.0 + 0.05, rng.randf_range(-span * 0.6, span * 0.6)), rng.randf_range(0.12, 0.35), mat(st, 1, Vector3.UP, sty.moss))
+	if sty.get("vines", false):
+		for i in 60: lump(r, Vector3(rng.randf_range(-span * 0.55, span * 0.55), lift + rng.randf_range(0.2, 2.6), rng.randf_range(-span * 0.4, span * 0.4)), rng.randf_range(0.15, 0.35), mat("turf", 7))
+	if sty.has("snow"):
+		for i in 12: cyl(r, Vector3(rng.randf_range(-span * 0.6, span * 0.6), 0.1, rng.randf_range(-span * 0.5, span * 0.5)), 0.15, 0.22, mat("snow", 7), Vector3.ZERO, rng.randf_range(0.4, 0.8), 8)
+	for i in 14: cyl(r, Vector3(rng.randf_range(-span * 0.5, span * 0.5), lift + 0.15, rng.randf_range(-span * 0.35, span * 0.35)), 0.0, 0.32, mat("grass" if biome != "desert" else "sand", 7), Vector3(j(12), 0, j(12)), 0.1, 5)
+	return span / 9.5
+
+const SETS := [
+	["m", "temperate", 2, "L"], ["m", "temperate", 1, "tower"], ["m", "snow", 1, "T"],
+	["m", "desert", 2, "U"], ["m", "tropical", 1, "wings"], ["m", "swamp", 0, "block"],
+	["r", "temperate", 2], ["r", "desert", 2], ["r", "snow", 1],
+	["r", "jungle", 2], ["r", "volcanic", 1], ["r", "temperate", 3],
+]
+
 const KINDS := ["abandoned", "wood", "savanna", "tundra", "desert", "lake", "stilt", "snow", "ruin", "mansion"]
 
 func _init() -> void:
@@ -613,6 +850,28 @@ func _init() -> void:
 	ground.material_override = mat("grass", 7)
 	root3.add_child(ground)
 	var only := OS.get_environment("ONLY")
+	if OS.get_environment("SET") == "world":
+		for i in SETS.size():
+			var e: Array = SETS[i]
+			rng.seed = i * 7919 + 3
+			fresh = false
+			var r := Node3D.new(); root3.add_child(r)
+			var big: float
+			if e[0] == "m":
+				ground.material_override = mat(STY[e[1]].ground, 7)
+				big = manor(r, e[1], e[2], e[3])
+			else:
+				ground.material_override = mat(RUIN[e[1]].ground, 7)
+				big = ruin(r, e[1], e[2])
+			big *= 1.15
+			for yaw in [0.0, 0.8]:
+				var off := Vector3(0, 7.6, 8.6).rotated(Vector3.UP, yaw) * big
+				cam.look_at_from_position(off + Vector3(0, 1.4 * big, 0), Vector3(0, 1.4 * big, 0))
+				for f in 4: await process_frame
+				get_root().get_texture().get_image().save_png(OS.get_environment("OUT") + "_w%02d_%d.png" % [i, int(yaw * 10)])
+			r.free()
+		quit()
+		return
 	for k in KINDS:
 		if only != "" and k != only: continue
 		rng.seed = hash(("wood" if k == "abandoned" else k) + OS.get_environment("SEED"))
