@@ -1951,11 +1951,12 @@ func near_cave(i: int, j: int) -> bool:
 		if absi(sites[s].x - i) <= 7 and absi(sites[s].y - j) <= 6: return true
 	return false
 
-## Flat open ground for the landmarks: the haunted mansion (about one island
-## in three, never on the first one) and Unown ruins (one in two).
+## Flat open ground for the landmarks: Unown ruins (one island in two).
+## The mansion (Mega Gengar) is off for now; its roll is kept so islands
+## come out the same.
 func _sites() -> void:
 	var picks := []
-	if rng.randf() < 0.4: picks.append(["mansion", 6, 5])
+	var _mansion_roll := rng.randf()
 	if rng.randf() < 0.5: picks.append(["ruins", 4, 4])
 	for p in picks:
 		var found: Array[Vector2i] = []
