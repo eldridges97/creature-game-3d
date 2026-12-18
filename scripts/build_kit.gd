@@ -1431,3 +1431,239 @@ func ruin_game(biome: String, rooms: int) -> Dictionary:
 	var span := ruin(r, biome, rooms)
 	decor = null
 	return {"solid": r, "decor": dec, "span": 4.0 + rooms * 3.0, "scale": span}
+
+# ---- things you build in the open: 3 takes each -----------------------------
+
+const FLAME_SH := """
+shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+varying float hy;
+void vertex() {
+	vec3 o = MODEL_MATRIX[3].xyz;
+	float t = TIME * 7.0 + o.x * 3.1 + o.z * 1.7 + VERTEX.x * 9.0;
+	float k = clamp(CUSTOM0.y / 0.4 + 0.5, 0.0, 1.0);   // 0 at the flame's foot, 1 at its tip
+	VERTEX.x += sin(t) * 0.035 * k;
+	VERTEX.z += cos(t * 1.3) * 0.035 * k;
+	VERTEX.y += k * 0.08 * sin(t * 0.7);
+	hy = k;
+}
+void fragment() {
+	vec3 a = vec3(1.0, 0.92, 0.45);
+	vec3 b = vec3(1.0, 0.45, 0.08);
+	vec3 c = hy < 0.35 ? a : (hy < 0.7 ? mix(a, b, 0.6) : b);
+	ALBEDO = pow(c, vec3(2.2));
+	EMISSION = ALBEDO * 0.6;
+}
+"""
+static var _flame: ShaderMaterial
+
+func flame_mat() -> ShaderMaterial:
+	if _flame == null:
+		_flame = ShaderMaterial.new(); _flame.shader = Shader.new(); _flame.shader.code = FLAME_SH
+	return _flame
+
+## A little fire: a few leaning flame cones.
+func flames(par: Node3D, c: Vector3, s := 1.0) -> void:
+	var fm := flame_mat()
+	cyl(par, c + Vector3(0, 0.22 * s, 0), 0.0, 0.45 * s, fm, Vector3.ZERO, 0.16 * s, 6)
+	for i in 4:
+		var a := TAU * i / 4.0 + 0.4
+		cyl(par, c + Vector3(cos(a) * 0.09 * s, 0.14 * s, sin(a) * 0.09 * s), 0.0, 0.3 * s, fm, Vector3(cos(a) * 14.0, 0, -sin(a) * 14.0), 0.09 * s, 5)
+
+func i_campfire(r: Node3D, v: int) -> void:
+	var st := mat("stone", 1, Vector3.UP, 0.15)
+	match v:
+		0:   # ring of stones, crossed logs
+			for i in 9:
+				var a := TAU * i / 9.0
+				lump(r, Vector3(cos(a) * 0.5, 0.08, sin(a) * 0.5), rng.randf_range(0.11, 0.15), st)
+			for a in [20.0, 80.0, 140.0]:
+				cyl(r, Vector3(0, 0.08, 0), 0.06, 0.75, mat("bark", 0, Vector3.UP), Vector3(90, a, 0))
+			box(r, Vector3(0, 0.02, 0), Vector3(0.6, 0.03, 0.6), mat("ash", 6), Vector3(0, 30, 0))
+			flames(r, Vector3(0, 0.08, 0))
+		1:   # log teepee
+			for i in 6:
+				var a := TAU * i / 6.0
+				cyl(r, Vector3(cos(a) * 0.16, 0.3, sin(a) * 0.16), 0.045, 0.7, mat("bark", 0, Vector3.UP), Vector3(-sin(a) * 25.0, 0, cos(a) * 25.0) * Vector3(1, 0, 1) + Vector3(0, 0, 0))
+			for i in 6:
+				var a := TAU * i / 6.0 + 0.5
+				lump(r, Vector3(cos(a) * 0.42, 0.06, sin(a) * 0.42), 0.1, st)
+			flames(r, Vector3(0, 0.02, 0), 1.1)
+		2:   # stone pit with a spit
+			for i in 12:
+				var a := TAU * i / 12.0
+				box(r, Vector3(cos(a) * 0.48, 0.1, sin(a) * 0.48), Vector3(0.24, 0.2, 0.14), st, Vector3(0, -rad_to_deg(a) + 90.0, 0))
+			for i in 3: cyl(r, Vector3(j(0.1), 0.06, j(0.1)), 0.05, 0.5, mat("bark", 0, Vector3.UP), Vector3(90, rng.randf() * 180.0, 0))
+			for sx in [-1, 1]:
+				cyl(r, Vector3(sx * 0.62, 0.38, 0), 0.03, 0.76, mat("wood", 0, Vector3.UP))
+				cyl(r, Vector3(sx * 0.62 + 0.05, 0.78, 0), 0.025, 0.14, mat("wood", 0, Vector3.UP), Vector3(0, 0, -30))
+			cyl(r, Vector3(0, 0.74, 0), 0.02, 1.34, mat("darkwood", 0, Vector3.UP), Vector3(0, 0, 90))
+			flames(r, Vector3(0, 0.05, 0), 0.9)
+
+func i_torch(r: Node3D, v: int) -> void:
+	match v:
+		0:   # stick, wrapped head
+			cyl(r, Vector3(0, 0.55, 0), 0.035, 1.1, mat("wood", 0, Vector3.UP), Vector3.ZERO, 0.045)
+			cyl(r, Vector3(0, 1.14, 0), 0.075, 0.2, mat("rope", 0, Vector3.UP), Vector3.ZERO, 0.055, 7)
+			flames(r, Vector3(0, 1.22, 0), 0.75)
+		1:   # cane pole with a clay bowl
+			cyl(r, Vector3(0, 0.6, 0), 0.04, 1.2, mat("straw", 5, Vector3.UP))
+			for y in [0.3, 0.7, 1.0]: cyl(r, Vector3(0, y, 0), 0.047, 0.03, mat("darkwood", 0, Vector3.UP))
+			cyl(r, Vector3(0, 1.24, 0), 0.13, 0.14, mat("clay", 6), Vector3.ZERO, 0.06, 8)
+			flames(r, Vector3(0, 1.28, 0), 0.65)
+		2:   # stone foot, iron cage
+			lump(r, Vector3(0, 0.1, 0), 0.22, mat("stone", 1, Vector3.UP, 0.2))
+			cyl(r, Vector3(0, 0.65, 0), 0.03, 1.1, mat("metal", 6))
+			for i in 6:
+				var a := TAU * i / 6.0
+				cyl(r, Vector3(cos(a) * 0.12, 1.3, sin(a) * 0.12), 0.014, 0.3, mat("metal", 6), Vector3(-sin(a) * -12.0, 0, cos(a) * -12.0))
+			cyl(r, Vector3(0, 1.17, 0), 0.1, 0.04, mat("metal", 6), Vector3.ZERO, -1.0, 8)
+			cyl(r, Vector3(0, 1.44, 0), 0.155, 0.03, mat("metal", 6), Vector3.ZERO, -1.0, 10)
+			for i in 3: lump(r, Vector3(j(0.04), 1.22, j(0.04)), 0.05, mat("bark"))
+			flames(r, Vector3(0, 1.2, 0), 0.75)
+
+func i_chest(r: Node3D, v: int) -> void:
+	match v:
+		0:   # plank chest, iron bands
+			box(r, Vector3(0, 0.25, 0), Vector3(0.9, 0.5, 0.55), mat("wood", 0, Vector3.RIGHT))
+			var lid := cyl(r, Vector3(0, 0.5, 0), 0.275, 0.9, mat("wood", 0, Vector3.RIGHT), Vector3(0, 0, 90), -1.0, 10)
+			lid.scale = Vector3(1, 1, 1)
+			for x in [-0.32, 0.32]:
+				box(r, Vector3(x, 0.25, 0), Vector3(0.06, 0.52, 0.57), mat("metal", 6))
+				cyl(r, Vector3(x, 0.5, 0), 0.285, 0.06, mat("metal", 6), Vector3(0, 0, 90), -1.0, 10)
+			box(r, Vector3(0, 0.45, 0.29), Vector3(0.12, 0.14, 0.03), mat("gold", 6))
+			box(r, Vector3(0, 0.5, 0), Vector3(0.9, 0.02, 0.56), mat("dark", 6))
+		1:   # woven basket trunk
+			cyl(r, Vector3(0, 0.25, 0), 0.38, 0.5, mat("straw", 9, Vector3.RIGHT, 0, 0, Color(0.5, 0.36, 0.2)), Vector3.ZERO, 0.32, 10).scale = Vector3(1.25, 1, 0.85)
+			cyl(r, Vector3(0, 0.53, 0), 0.4, 0.08, mat("straw", 9, Vector3.RIGHT, 0, 0, Color(0.42, 0.33, 0.18)), Vector3.ZERO, -1.0, 10).scale = Vector3(1.25, 1, 0.85)
+			cyl(r, Vector3(0, 0.58, 0), 0.06, 0.04, mat("rope", 3), Vector3.ZERO, -1.0, 6)
+			for sx in [-1, 1]: cyl(r, Vector3(sx * 0.5, 0.35, 0), 0.06, 0.02, mat("rope", 3), Vector3(0, 0, 90), -1.0, 8)
+		2:   # log crate with rope
+			for i in 3:
+				for sd in [-1, 1]:
+					cyl(r, Vector3(0, 0.1 + i * 0.17, sd * 0.25), 0.085, 0.95, mat("bark", 0, Vector3.UP), Vector3(0, 0, 90))
+			for sx in [-1, 1]:
+				box(r, Vector3(sx * 0.42, 0.27, 0), Vector3(0.1, 0.5, 0.5), mat("wood", 0, Vector3.UP))
+			box(r, Vector3(0, 0.55, 0), Vector3(0.95, 0.07, 0.62), mat("wood", 0, Vector3.RIGHT))
+			for x in [-0.2, 0.2]: box(r, Vector3(x, 0.32, 0), Vector3(0.05, 0.5, 0.66), mat("rope", 3))
+
+## Fence: post, and rails toward each neighbour in `dirs` (+x, +z, -x, -z
+## as booleans). With none, a straight run along x.
+func i_fence(r: Node3D, v: int, dirs := [true, false, true, false]) -> void:
+	var post := mat("bark" if v != 1 else "wood", 0, Vector3.UP)
+	var rail := mat("wood", 0, Vector3.RIGHT)
+	match v:
+		0: cyl(r, Vector3(0, 0.5, 0), 0.07, 1.0, post, Vector3(j(2), 0, j(2)), 0.08)
+		1: box(r, Vector3(0, 0.5, 0), Vector3(0.12, 1.0, 0.12), post)
+		2: cyl(r, Vector3(0, 0.55, 0), 0.05, 1.1, post, Vector3(j(3), 0, j(3)), 0.06)
+	for i in 4:
+		if not dirs[i]: continue
+		var a := Node3D.new(); a.rotation_degrees.y = -90.0 * i; r.add_child(a)
+		match v:
+			0:   # split rails
+				for y in [0.4, 0.75]: box(a, Vector3(0.25, y + j(0.03), 0), Vector3(0.5, 0.09, 0.06), rail, Vector3(0, 0, j(3)))
+			1:   # pickets
+				box(a, Vector3(0.25, 0.3, 0), Vector3(0.5, 0.06, 0.04), rail)
+				box(a, Vector3(0.25, 0.7, 0), Vector3(0.5, 0.06, 0.04), rail)
+				for k in 2:
+					var px := 0.14 + k * 0.24
+					box(a, Vector3(px, 0.5, 0.03), Vector3(0.1, 0.9, 0.03), mat("wood", 0, Vector3.UP))
+					slab(a, PackedVector2Array([Vector2(-0.05, 0), Vector2(0.05, 0), Vector2(0, 0.07)]), 0.03, Vector3(px, 0.95, 0.03), Vector3.ZERO, mat("wood", 0, Vector3.UP))
+			2:   # woven wattle
+				for k in 2: cyl(a, Vector3(0.2 + k * 0.2, 0.45, 0), 0.02, 0.9, mat("bark", 0, Vector3.UP))
+				for y in range(6):
+					box(a, Vector3(0.25, 0.15 + y * 0.13, 0.02 * (1 if y % 2 == 0 else -1)), Vector3(0.52, 0.09, 0.03), mat("straw", 5, Vector3.RIGHT, 0, 0, Color(0.42, 0.33, 0.18)))
+
+func i_grave(r: Node3D, v: int) -> void:
+	var st := mat("stone", 1, Vector3.UP, 0.25)
+	match v:
+		0:   # rounded headstone, mound
+			var mnd := cyl(r, Vector3(0, 0.03, 0.45), 0.3, 0.08, mat("swampmud", 2), Vector3.ZERO, 0.4, 9)
+			mnd.scale = Vector3(0.8, 1, 1.2)
+			var pts := PackedVector2Array()
+			pts.append(Vector2(-0.3, 0)); pts.append(Vector2(0.3, 0))
+			for k in range(0, 9):
+				var a := PI * k / 8.0
+				pts.append(Vector2(cos(a) * 0.3, 0.6 + sin(a) * 0.3))
+			slab(r, pts, 0.12, Vector3(0, 0, 0), Vector3(j(4), 0, j(4)), st)
+			box(r, Vector3(0, 0.05, 0), Vector3(0.75, 0.1, 0.25), st)
+		1:   # stone cross
+			box(r, Vector3(0, 0.55, 0), Vector3(0.16, 1.1, 0.14), st, Vector3(0, 0, j(4)))
+			box(r, Vector3(0, 0.78, 0), Vector3(0.6, 0.15, 0.14), st, Vector3(0, 0, j(4)))
+			box(r, Vector3(0, 0.08, 0), Vector3(0.45, 0.16, 0.35), st)
+			for i in 4: lump(r, Vector3(j(0.4), 0.05, rng.randf_range(0.2, 0.6)), 0.08, mat("grass", 7))
+		2:   # cairn with a wood marker
+			var y := 0.08
+			var rad := 0.4
+			for i in 4:
+				for k in maxi(5 - i, 1):
+					var a := TAU * k / maxi(5 - i, 1) + i
+					lump(r, Vector3(cos(a) * rad, y, sin(a) * rad), 0.16 - i * 0.02, st)
+				y += 0.17; rad *= 0.6
+			box(r, Vector3(0, 0.85, -0.05), Vector3(0.06, 0.8, 0.05), mat("oldwood", 0, Vector3.UP), Vector3(j(5), 0, j(5)))
+			box(r, Vector3(0, 1.05, -0.05), Vector3(0.36, 0.06, 0.05), mat("oldwood", 0, Vector3.RIGHT))
+
+func i_statue(r: Node3D, v: int) -> void:
+	var st := mat("warmstone", 1, Vector3.UP, 0.2)
+	match v:
+		0:   # tiered octagon
+			for i in 4:
+				cyl(r, Vector3(0, 0.1 + i * 0.2, 0), 0.55 - i * 0.12, 0.2, st, Vector3.ZERO, -1.0, 8)
+			lump(r, Vector3(0, 1.05, 0), 0.22, mat("stone", 6))
+		1:   # obelisk
+			box(r, Vector3(0, 0.12, 0), Vector3(0.8, 0.24, 0.8), st)
+			cyl(r, Vector3(0, 0.95, 0), 0.12, 1.45, st, Vector3(0, 45, 0), 0.22, 4)
+			cyl(r, Vector3(0, 1.75, 0), 0.0, 0.16, st, Vector3(0, 45, 0), 0.12, 4)
+		2:   # rough carved stone on a block
+			box(r, Vector3(0, 0.2, 0), Vector3(0.7, 0.4, 0.6), st)
+			lump(r, Vector3(0, 0.7, 0), 0.32, st)
+			lump(r, Vector3(0, 1.08, 0.02), 0.22, st)
+			for sx in [-1, 1]: lump(r, Vector3(sx * 0.14, 1.27, 0.0), 0.08, st)
+			for sx in [-1, 1]: box(r, Vector3(sx * 0.08, 1.1, 0.2), Vector3(0.06, 0.06, 0.03), mat("dark", 6))
+
+func ball(par: Node3D, c: Vector3, rr: float) -> void:
+	var top := SphereMesh.new(); top.radius = rr; top.height = rr; top.is_hemisphere = true; top.radial_segments = 12; top.rings = 4
+	_mi(par, top, c, Vector3.ZERO, mat("red", 6))
+	_mi(par, top, c, Vector3(180, 0, 0), mat("cream", 6))
+	cyl(par, c, rr * 1.02, rr * 0.14, mat("dark", 6), Vector3.ZERO, -1.0, 12)
+	cyl(par, c + Vector3(0, 0, rr * 0.95), rr * 0.3, rr * 0.12, mat("cream", 6), Vector3(90, 0, 0), -1.0, 10)
+
+func i_kiln(r: Node3D, v: int) -> void:
+	match v:
+		0:   # clay dome, fire mouth, ball on top
+			var d := SphereMesh.new(); d.radius = 0.55; d.height = 0.9; d.is_hemisphere = true; d.radial_segments = 10; d.rings = 4
+			_mi(r, d, Vector3(0, 0.1, 0), Vector3.ZERO, mat("clay", 2))
+			cyl(r, Vector3(0, 0.05, 0), 0.6, 0.1, mat("stone", 1), Vector3.ZERO, -1.0, 10)
+			box(r, Vector3(0, 0.3, 0.45), Vector3(0.36, 0.34, 0.2), mat("dark", 6))
+			flames(r, Vector3(0, 0.13, 0.4), 0.4)
+			ball(r, Vector3(0, 1.05, 0), 0.13)
+		1:   # brick box with a chimney
+			box(r, Vector3(0, 0.4, 0), Vector3(0.9, 0.8, 0.75), mat("terracotta", 1))
+			box(r, Vector3(0, 0.82, 0), Vector3(0.98, 0.06, 0.83), mat("stone", 1))
+			box(r, Vector3(0.25, 1.15, -0.15), Vector3(0.24, 0.6, 0.24), mat("terracotta", 1))
+			box(r, Vector3(-0.12, 0.3, 0.38), Vector3(0.36, 0.3, 0.02), mat("dark", 6))
+			flames(r, Vector3(-0.12, 0.17, 0.32), 0.35)
+			ball(r, Vector3(-0.15, 0.97, 0.1), 0.11)
+		2:   # wood cabinet with the ball mark
+			box(r, Vector3(0, 0.45, 0), Vector3(0.85, 0.9, 0.6), mat("wood", 0, Vector3.UP))
+			box(r, Vector3(0, 0.92, 0), Vector3(0.92, 0.06, 0.66), mat("darkwood", 0, Vector3.RIGHT))
+			box(r, Vector3(0, 0.35, 0.31), Vector3(0.6, 0.5, 0.02), mat("dark", 6))
+			ball(r, Vector3(0, 0.36, 0.3), 0.14)
+			for x in [-0.36, 0.36]: box(r, Vector3(x, 0.45, 0.31), Vector3(0.06, 0.9, 0.03), mat("metal", 6))
+
+func i_sapling(r: Node3D, v: int) -> void:
+	cyl(r, Vector3(0, 0.03, 0), 0.2, 0.06, mat("swampmud", 2), Vector3.ZERO, 0.26, 8)
+	match v:
+		0:
+			cyl(r, Vector3(0, 0.3, 0), 0.025, 0.55, mat("wood", 0, Vector3.UP), Vector3(j(5), 0, j(5)), 0.03)
+			for i in 4: lump(r, Vector3(j(0.12), 0.58 + j(0.06), j(0.12)), 0.13, mat("leaf", 7))
+		1:
+			cyl(r, Vector3(0, 0.22, 0), 0.02, 0.4, mat("wood", 0, Vector3.UP))
+			for i in 6:
+				var a := TAU * i / 6.0
+				cyl(r, Vector3(cos(a) * 0.1, 0.42, sin(a) * 0.1), 0.0, 0.24, mat("leaf", 7), Vector3(cos(a + PI * 0.5) * 50.0, 0, -sin(a + PI * 0.5) * 50.0) * Vector3(1, 0, 1), 0.05, 4)
+		2:
+			cyl(r, Vector3(0.0, 0.2, 0), 0.02, 0.36, mat("bark", 0, Vector3.UP))
+			cyl(r, Vector3(0, 0.25, 0), 0.025, 0.5, mat("leaf", 7), Vector3.ZERO, 0.0, 6)
+			cyl(r, Vector3(0, 0.42, 0), 0.0, 0.4, mat("leaf", 7), Vector3.ZERO, 0.18, 6)
+			cyl(r, Vector3(0, 0.25, 0), 0.0, 0.35, mat("leaf", 7), Vector3.ZERO, 0.24, 6)

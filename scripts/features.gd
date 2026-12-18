@@ -186,16 +186,8 @@ func sapling(at: Vector3, grows: float) -> void:
 	if main.clock.time >= grows:
 		Flora.grow_tree(main.world_root, at, "tree_oak1")
 		return
-	var t: Texture2D = load("res://assets/build/tree_planted.png")
-	var quad := QuadMesh.new()
-	quad.size = Vector2(1.5, 1.5)
-	quad.center_offset = Vector3(0, 0.75, 0)
 	var mi := MeshInstance3D.new()
-	mi.mesh = quad
-	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/sprite.gdshader")
-	m.set_shader_parameter("tex", t)
-	mi.material_override = m
+	mi.mesh = main.survival.item_mesh("sapling", absi(hash(Vector2i(floori(at.x), floori(at.z)))) % 3)
 	mi.position = at
 	main.world_root.add_child(mi)
 	saplings.append([mi, at, grows])

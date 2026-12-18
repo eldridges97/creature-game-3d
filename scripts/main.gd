@@ -1603,10 +1603,20 @@ func _shot_run() -> void:
 							survival.houses.place(styles[si] + pc, at)
 						else:
 							survival.houses.place(styles[si] + "ROOF", at)
+			# Build items: two of each, a fence run with a corner, a sapling.
+			var bo := o0 + Vector3(0, 0, -7)
+			var names := ["CAMPFIRE", "TORCH", "STORAGE BOX", "STATUE", "GRAVE", "KILN", "FLOWERS"]
+			for ni in names.size():
+				var rr := {"name": names[ni], "solid": true}
+				for k in 2: survival._place(rr, bo + Vector3(ni * 2.2 + k * 1.1, 0, k * 1.3))
+			var fr := {"name": "FENCE", "solid": true}
+			for k in 5: survival._place(fr, bo + Vector3(k, 0, 4))
+			for k in 3: survival._place(fr, bo + Vector3(4, 0, 4 - k - 1))
+			features.sapling(bo + Vector3(8, 0, 4), 1e9)
 			var fo := o0 + Vector3(8 * 7, 0, 0)
 			var items := ["BED", "TABLE", "STOOL", "SHELF", "COUCH 2", "CLOCK", "PLANT", "TRASH CAN", "CARPET 3", "VANITY", "DRESSER", "FLOOR"]
 			for ii in items.size(): survival.houses.place(items[ii], fo + Vector3((ii % 4) * 1.6, 0, (ii / 4) * 1.6))
-			player.global_position = o0 + Vector3(float(OS.get_environment("PW3D_HOUSES")), 0.3, 7)
+			player.global_position = o0 + Vector3(float(OS.get_environment("PW3D_HOUSES")), 0.3, float(OS.get_environment("PW3D_HZZ")) if OS.get_environment("PW3D_HZZ") != "" else 7.0)
 			zoom = float(OS.get_environment("PW3D_HZ")) if OS.get_environment("PW3D_HZ") != "" else 0.55
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()

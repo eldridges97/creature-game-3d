@@ -48,6 +48,7 @@ func reset_world(root: Node3D) -> void:
 	houses.main = main
 	root.add_child(houses)
 	stations.clear()
+	fences.clear()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if main.title != null: return
@@ -200,20 +201,54 @@ func place_named(name: String, at: Vector3) -> void:
 			_place(r, at)
 			return
 
+## Built things in 3D (BuildKit), a take per spot; fences join up.
+const ITEM_KIT := {"TORCH": "torch", "CAMPFIRE": "campfire", "STORAGE BOX": "chest", "FENCE": "fence",
+	"STATUE": "statue", "GRAVE": "grave", "KILN": "kiln"}
+static var item_meshes := {}
+var fences := {}   # Vector2i -> [MeshInstance3D, take]
+var kit := BuildKit.new()
+
+func item_mesh(item: String, v: int, dirs := []) -> ArrayMesh:
+	var key := "%s:%d:%s" % [item, v, dirs]
+	if not item_meshes.has(key):
+		kit.rng.seed = hash(key)
+		kit.fresh = true
+		kit.indoor = false
+		item_meshes[key] = kit.make(func(r):
+			if item == "fence": kit.i_fence(r, v, dirs)
+			else: kit.call("i_" + item, r, v))
+	return item_meshes[key]
+
+func _fence_mesh(c: Vector2i) -> void:
+	var e: Array = fences[c]
+	var dirs := []
+	var any := false
+	for d in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
+		dirs.append(fences.has(c + d))
+		any = any or fences.has(c + d)
+	if not any: dirs = [true, false, true, false]
+	(e[0] as MeshInstance3D).mesh = item_mesh("fence", e[1], dirs)
+
 func _place(r: Dictionary, at = null) -> Vector3:
 	var p: Vector3 = _front() if at == null else at
 	p.y = main.ground_y(p.x, p.z)
-	var tex: Texture2D = load("res://assets/build/%s.png" % BUILD_ART[r.name])
-	var quad := QuadMesh.new()
-	quad.size = Vector2(tex.get_width(), tex.get_height()) * Flora.PX
-	quad.center_offset = Vector3(0, quad.size.y * 0.5, 0)
+	var cell := Vector2i(floori(p.x), floori(p.z))
 	var mi := MeshInstance3D.new()
-	mi.mesh = quad
-	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/sprite.gdshader")
-	m.set_shader_parameter("tex", tex)
-	mi.material_override = m
 	mi.position = p
+	var v := absi(hash(cell)) % 3
+	if r.name == "FLOWERS":
+		mi.mesh = Plants3D.mesh("petals_flower1", v)
+		mi.scale = Vector3.ONE * Plants3D.size("petals_flower1")
+	elif r.name == "FENCE":
+		for d in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
+			if fences.has(cell + d): v = fences[cell + d][1]
+		fences[cell] = [mi, v]
+		_fence_mesh(cell)
+		for d in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)]:
+			if fences.has(cell + d) and is_instance_valid(fences[cell + d][0]): _fence_mesh(cell + d)
+	else:
+		mi.mesh = item_mesh(ITEM_KIT[r.name], v)
+		mi.rotation.y = [0.0, 0.3, -0.25][v] if r.name in ["CAMPFIRE", "GRAVE"] else 0.0
 	placed.add_child(mi)
 	if r.has("station"): stations.append([r.station, p])
 	if r.name in ["TORCH", "CAMPFIRE"]:
@@ -221,7 +256,7 @@ func _place(r: Dictionary, at = null) -> Vector3:
 		l.light_color = Color(1.0, 0.7, 0.35)
 		l.omni_range = 5.0 if r.name == "TORCH" else 8.0
 		l.light_energy = 1.5
-		l.position = p + Vector3(0, 0.8, 0)
+		l.position = p + Vector3(0, 1.35 if r.name == "TORCH" else 0.6, 0)
 		placed.add_child(l)
 	if r.get("solid", false):
 		var body := StaticBody3D.new()
