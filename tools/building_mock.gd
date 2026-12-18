@@ -117,6 +117,18 @@ void fragment() {
 		c = b == 3 ? c3 : (b == 2 ? c2 : (b == 1 ? c1 : c0));
 		if (f < 0.3) c = c0 * 0.8;
 		if (wear > 0.5 && id < 0.04) c = c0 * 0.5;
+	} else if (pat == 9) {
+		// Woven cloth: over-under checks, a stripe now and then.
+		bool odd = mod(px.x + px.y, 2.0) < 1.0;
+		if (odd && band > 0) c = band == 1 ? c0 : (band == 2 ? c1 : c2);
+		if (mod(floor(along * 10.67), 11.0) < 1.0) c = mix(c, acc, 0.7);
+	} else if (pat == 10) {
+		// Quilt: square patches in two cloths, dark seams.
+		vec2 q = floor(uv * 10.67 / 5.0);
+		float id = h21(q);
+		if (id > 0.55) c = mix(c, acc * (band >= 2 ? 1.0 : 0.7), 0.85);
+		vec2 f = fract(uv * 10.67 / 5.0);
+		if (f.x < 0.2 || f.y < 0.2) c = c0 * 0.8;
 	} else if (pat == 7) {
 		vec3 v = vor(px / 2.5);
 		int b = clamp(band + (v.z > 0.75 ? 1 : (v.z < 0.2 ? -1 : 0)), 0, 3);
@@ -165,6 +177,16 @@ const P := {
 	"sand": [Color(0.62, 0.52, 0.34), Color(0.76, 0.66, 0.46), Color(0.86, 0.77, 0.57), Color(0.92, 0.85, 0.67)],
 	"ash": [Color(0.2, 0.19, 0.19), Color(0.3, 0.28, 0.28), Color(0.39, 0.37, 0.36), Color(0.47, 0.45, 0.44)],
 	"swampmud": [Color(0.17, 0.17, 0.1), Color(0.25, 0.25, 0.14), Color(0.33, 0.33, 0.19), Color(0.4, 0.4, 0.24)],
+	"straw": [Color(0.5, 0.42, 0.22), Color(0.68, 0.59, 0.34), Color(0.8, 0.72, 0.46), Color(0.88, 0.82, 0.58)],
+	"clay": [Color(0.45, 0.22, 0.13), Color(0.62, 0.33, 0.2), Color(0.75, 0.45, 0.29), Color(0.85, 0.57, 0.4)],
+	"fur": [Color(0.3, 0.24, 0.18), Color(0.46, 0.38, 0.28), Color(0.6, 0.51, 0.39), Color(0.72, 0.64, 0.51)],
+	"cream": [Color(0.6, 0.56, 0.46), Color(0.76, 0.72, 0.62), Color(0.87, 0.84, 0.75), Color(0.95, 0.93, 0.86)],
+	"red": [Color(0.4, 0.12, 0.1), Color(0.58, 0.2, 0.16), Color(0.72, 0.3, 0.23), Color(0.82, 0.42, 0.33)],
+	"blue": [Color(0.14, 0.2, 0.35), Color(0.22, 0.3, 0.5), Color(0.32, 0.42, 0.63), Color(0.45, 0.55, 0.74)],
+	"green": [Color(0.16, 0.3, 0.18), Color(0.24, 0.42, 0.26), Color(0.34, 0.54, 0.34), Color(0.46, 0.64, 0.42)],
+	"gold": [Color(0.45, 0.32, 0.08), Color(0.64, 0.48, 0.14), Color(0.8, 0.64, 0.24), Color(0.92, 0.8, 0.42)],
+	"metal": [Color(0.32, 0.36, 0.4), Color(0.5, 0.55, 0.6), Color(0.68, 0.73, 0.78), Color(0.88, 0.92, 0.95)],
+	"leaf": [Color(0.12, 0.26, 0.12), Color(0.2, 0.38, 0.16), Color(0.3, 0.5, 0.2), Color(0.42, 0.62, 0.26)],
 	"grass": [Color(0.18, 0.29, 0.13), Color(0.26, 0.4, 0.18), Color(0.34, 0.5, 0.22), Color(0.42, 0.58, 0.27)],
 	"snow": [Color(0.6, 0.66, 0.78), Color(0.78, 0.83, 0.92), Color(0.9, 0.93, 0.98), Color(0.98, 0.99, 1.0)],
 	"ice": [Color(0.45, 0.62, 0.75), Color(0.6, 0.77, 0.87), Color(0.74, 0.87, 0.95), Color(0.88, 0.95, 1.0)],
@@ -173,6 +195,7 @@ const P := {
 	"glass": [Color(0.12, 0.17, 0.2), Color(0.2, 0.27, 0.3), Color(0.32, 0.4, 0.43), Color(0.5, 0.6, 0.62)],
 }
 var fresh := false     # a newly built house: rough but not worn
+var indoor := false    # furniture: no mud splash
 var mats := {}
 var rng := RandomNumberGenerator.new()
 
@@ -180,7 +203,7 @@ func mat(pal: String, pat := 0, axis := Vector3.UP, moss := 0.0, snow := 0.0, ac
 	if fresh:
 		pal = {"oldwood": "freshwood", "oldthatch": "thatch", "bark": "wood"}.get(pal, pal)
 		moss = 0.0
-	var key := "%s|%d|%s|%.2f|%.2f|%s|%s" % [pal, pat, axis, moss, snow, acc, fresh]
+	var key := "%s|%d|%s|%.2f|%.2f|%s|%s|%s" % [pal, pat, axis, moss, snow, acc, fresh, indoor]
 	if mats.has(key): return mats[key]
 	var m := ShaderMaterial.new(); m.shader = Shader.new(); m.shader.code = SH
 	var p: Array = P[pal]
@@ -188,6 +211,7 @@ func mat(pal: String, pat := 0, axis := Vector3.UP, moss := 0.0, snow := 0.0, ac
 	m.set_shader_parameter("pat", pat); m.set_shader_parameter("axis", axis)
 	m.set_shader_parameter("moss", moss); m.set_shader_parameter("snow", snow); m.set_shader_parameter("acc", acc)
 	if pal in ["dark", "glass"]: m.set_shader_parameter("dirt", 0.0)
+	elif indoor: m.set_shader_parameter("dirt", 0.0)
 	elif fresh: m.set_shader_parameter("dirt", 0.35)
 	m.set_shader_parameter("wear", 0.0 if fresh else 1.0)
 	var o := ShaderMaterial.new(); o.shader = Shader.new(); o.shader.code = OUT
@@ -831,6 +855,267 @@ const SETS := [
 	["r", "jungle", 2], ["r", "volcanic", 1], ["r", "temperate", 3],
 ]
 
+# ---- furniture: three takes on each piece ------------------------------------
+
+func W(axis := Vector3.UP) -> ShaderMaterial: return mat("freshwood", 0, axis)
+func LOG() -> ShaderMaterial: return mat("bark", 0, Vector3.UP)
+func CL(pal: String, acc := Color(0.85, 0.75, 0.4)) -> ShaderMaterial: return mat(pal, 9, Vector3.RIGHT, 0.0, 0.0, acc)
+
+func legs(par: Node3D, c: Vector3, sx: float, sz: float, h: float, r := 0.04, m: Material = null) -> void:
+	for x in [-1, 1]:
+		for z in [-1, 1]:
+			box(par, c + Vector3(x * sx, h * 0.5, z * sz), Vector3(r * 2, h, r * 2), m if m else W(), Vector3(j(2), 0, j(2)))
+
+func pot(par: Node3D, c: Vector3, r: float, h: float, pal := "clay") -> void:
+	cyl(par, c + Vector3(0, h * 0.5, 0), r, h, mat(pal, 6), Vector3.ZERO, r * 0.75, 9)
+	cyl(par, c + Vector3(0, h, 0), r * 1.08, 0.05, mat(pal, 6), Vector3.ZERO, -1.0, 9)
+
+func fern(par: Node3D, c: Vector3, n := 9, l := 0.4) -> void:
+	for i in n:
+		var a := float(i) / n * 360.0 + j(15)
+		box(par, c + Vector3(0, 0.08, 0), Vector3(0.09, 0.02, l), mat("leaf", 7), Vector3(rng.randf_range(-45, -20), a, 0)).position += Vector3(sin(deg_to_rad(a)), 0.05, cos(deg_to_rad(a))) * l * 0.4
+
+func f_bed(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			box(r, Vector3(0, 0.25, 0), Vector3(1.0, 0.12, 1.9), W(Vector3.BACK))
+			legs(r, Vector3.ZERO, 0.44, 0.88, 0.22)
+			box(r, Vector3(0, 0.55, -0.95), Vector3(1.04, 0.7, 0.08), W(Vector3.RIGHT))
+			box(r, Vector3(0, 0.37, 0.05), Vector3(0.9, 0.14, 1.75), mat("straw", 3, Vector3.BACK))
+			box(r, Vector3(0, 0.46, 0.25), Vector3(0.94, 0.06, 1.3), mat("cream", 10, Vector3.UP, 0, 0, Color(0.6, 0.25, 0.2)), Vector3(j(1), 0, 0))
+			box(r, Vector3(0, 0.5, -0.65), Vector3(0.6, 0.12, 0.3), CL("cream"))
+		1:
+			for x in [-0.5, 0.5]: cyl(r, Vector3(x, 0.2, 0), 0.1, 2.0, LOG(), Vector3(90, 0, 0))
+			for z in [-0.95, 0.95]: cyl(r, Vector3(0, 0.2, z), 0.1, 1.2, LOG(), Vector3(0, 0, 90))
+			box(r, Vector3(0, 0.25, 0), Vector3(0.9, 0.1, 1.8), mat("straw", 3, Vector3.BACK))
+			box(r, Vector3(0.05, 0.33, 0.15), Vector3(1.05, 0.08, 1.4), mat("fur", 3, Vector3.BACK), Vector3(0, j(4), j(2)))
+			cyl(r, Vector3(0, 0.36, -0.7), 0.12, 0.6, CL("cream"), Vector3(0, 0, 90))
+		2:
+			box(r, Vector3(0, 0.15, 0), Vector3(1.2, 0.3, 2.0), mat("mud", 6))
+			box(r, Vector3(0, 0.32, 0), Vector3(1.05, 0.06, 1.85), mat("straw", 9, Vector3.BACK, 0, 0, Color(0.4, 0.3, 0.15)))
+			box(r, Vector3(0, 0.37, 0.25), Vector3(1.1, 0.05, 1.2), CL("red", Color(0.9, 0.75, 0.35)), Vector3(0, j(3), 0))
+			box(r, Vector3(0, 0.4, -0.65), Vector3(0.55, 0.1, 0.28), CL("straw"))
+
+func f_table(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			for i in 4: box(r, Vector3(-0.42 + i * 0.28, 0.76, 0), Vector3(0.27, 0.06, 0.8), W(Vector3.BACK), Vector3(0, j(1), 0))
+			legs(r, Vector3.ZERO, 0.45, 0.32, 0.74)
+			box(r, Vector3(0, 0.22, 0), Vector3(0.95, 0.05, 0.05), W(Vector3.RIGHT))
+			pot(r, Vector3(0.2, 0.79, 0.1), 0.08, 0.14)
+		1:
+			cyl(r, Vector3(0, 0.33, 0), 0.22, 0.66, LOG(), Vector3.ZERO, 0.26, 8)
+			cyl(r, Vector3(0, 0.7, 0), 0.55, 0.1, mat("freshwood", 0, Vector3.RIGHT), Vector3.ZERO, -1.0, 12)
+			cyl(r, Vector3(-0.15, 0.78, 0.1), 0.07, 0.08, mat("clay", 6), Vector3.ZERO, -1.0, 8)
+		2:
+			for x in [-0.4, 0.4]: lump(r, Vector3(x, 0.3, 0), 0.32, mat("stone", 6))
+			box(r, Vector3(0, 0.66, 0), Vector3(1.3, 0.14, 0.7), mat("stone", 6), Vector3(0, j(3), j(1.5)))
+
+func f_stool(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			cyl(r, Vector3(0, 0.45, 0), 0.22, 0.06, W(Vector3.RIGHT), Vector3.ZERO, -1.0, 10)
+			for i in 3:
+				var a := i * TAU / 3.0
+				box(r, Vector3(cos(a) * 0.13, 0.21, sin(a) * 0.13), Vector3(0.05, 0.45, 0.05), W(), Vector3(sin(a) * 10, 0, -cos(a) * 10))
+		1:
+			cyl(r, Vector3(0, 0.22, 0), 0.2, 0.44, LOG(), Vector3.ZERO, 0.23, 8)
+			cyl(r, Vector3(0, 0.445, 0), 0.19, 0.01, mat("freshwood", 0, Vector3.RIGHT), Vector3.ZERO, -1.0, 8)
+		2:
+			cyl(r, Vector3(0, 0.2, 0), 0.2, 0.4, mat("straw", 9, Vector3.UP, 0, 0, Color(0.4, 0.3, 0.15)), Vector3.ZERO, 0.17, 10)
+			cyl(r, Vector3(0, 0.42, 0), 0.22, 0.06, CL("blue"), Vector3.ZERO, -1.0, 10)
+
+func f_shelf(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			for x in [-0.45, 0.45]: box(r, Vector3(x, 0.8, 0), Vector3(0.06, 1.6, 0.35), W())
+			for y in [0.1, 0.6, 1.1, 1.55]: box(r, Vector3(0, y, 0), Vector3(0.96, 0.05, 0.36), W(Vector3.RIGHT))
+			for i in 5: box(r, Vector3(-0.35 + i * 0.1, 0.77, 0), Vector3(0.07, 0.28 + j(0.05), 0.22), mat(["red", "blue", "green", "cream", "fur"][i], 6))
+			pot(r, Vector3(0.25, 1.12, 0), 0.08, 0.16)
+			pot(r, Vector3(-0.2, 0.12, 0), 0.12, 0.25, "cream")
+		1:
+			for x in [-0.45, 0.45]: cyl(r, Vector3(x, 0.8, 0), 0.06, 1.6, LOG())
+			for y in [0.4, 0.9, 1.4]: box(r, Vector3(0, y, 0), Vector3(1.05, 0.07, 0.3), mat("bark", 0, Vector3.RIGHT))
+			box(r, Vector3(0, 0.98, 0.02), Vector3(0.5, 0.12, 0.25), mat("fur", 3, Vector3.RIGHT), Vector3(0, 0, j(4)))
+			pot(r, Vector3(0.25, 0.44, 0), 0.1, 0.2)
+			cyl(r, Vector3(-0.2, 1.5, 0), 0.08, 0.15, mat("straw", 9), Vector3.ZERO, -1.0, 8)
+		2:
+			box(r, Vector3(0, 0.6, 0), Vector3(1.1, 1.2, 0.4), mat("mud", 6))
+			for y in [0.35, 0.85]: box(r, Vector3(0, y, 0.08), Vector3(0.85, 0.32, 0.3), mat("dark", 6))
+			pot(r, Vector3(-0.2, 0.2, 0.08), 0.1, 0.22)
+			pot(r, Vector3(0.2, 0.7, 0.08), 0.08, 0.16, "cream")
+			cyl(r, Vector3(0.15, 0.25, 0.08), 0.08, 0.16, mat("straw", 9), Vector3.ZERO, -1.0, 8)
+
+func f_dresser(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			box(r, Vector3(0, 0.5, 0), Vector3(0.9, 0.9, 0.45), W(Vector3.RIGHT))
+			for y in [0.28, 0.55, 0.82]:
+				box(r, Vector3(0, y, 0.23), Vector3(0.8, 0.22, 0.03), W(Vector3.RIGHT))
+				cyl(r, Vector3(0, y, 0.26), 0.025, 0.04, LOG(), Vector3(90, 0, 0), -1.0, 6)
+			legs(r, Vector3.ZERO, 0.4, 0.18, 0.06)
+		1:
+			for k in 3:
+				var c := Vector3(j(0.04), 0.2 + k * 0.38, j(0.03))
+				box(r, c, Vector3(0.8 - k * 0.05, 0.36, 0.5), W(Vector3.RIGHT), Vector3(0, j(6), 0))
+				box(r, c + Vector3(0, 0, 0.26), Vector3(0.6 - k * 0.05, 0.05, 0.02), mat("darkwood"))
+		2:
+			box(r, Vector3(0, 0.3, 0), Vector3(0.9, 0.55, 0.5), mat("straw", 9, Vector3.UP, 0, 0, Color(0.4, 0.3, 0.15)))
+			box(r, Vector3(0, 0.6, 0), Vector3(0.95, 0.08, 0.55), mat("straw", 9, Vector3.RIGHT, 0, 0, Color(0.4, 0.3, 0.15)), Vector3(0, 0, -5))
+			box(r, Vector3(0, 0.66, 0), Vector3(0.5, 0.05, 0.3), CL("red"))
+
+func f_couch(r: Node3D, v: int) -> void:
+	var cols := ["red", "blue", "green"]
+	match v:
+		0:
+			box(r, Vector3(0, 0.3, 0), Vector3(1.7, 0.1, 0.6), W(Vector3.RIGHT))
+			legs(r, Vector3.ZERO, 0.75, 0.24, 0.26)
+			box(r, Vector3(0, 0.65, -0.28), Vector3(1.7, 0.6, 0.08), W(Vector3.RIGHT), Vector3(-8, 0, 0))
+			for x in [-0.42, 0.42]:
+				box(r, Vector3(x, 0.42, 0.02), Vector3(0.78, 0.14, 0.52), CL(cols[0]), Vector3(0, 0, j(2)))
+				box(r, Vector3(x, 0.66, -0.17), Vector3(0.7, 0.36, 0.12), CL(cols[0]), Vector3(-12, j(3), 0))
+		1:
+			cyl(r, Vector3(0, 0.22, 0), 0.22, 1.8, LOG(), Vector3(0, 0, 90))
+			cyl(r, Vector3(0, 0.6, -0.3), 0.15, 1.8, LOG(), Vector3(0, 0, 90))
+			for x in [-0.8, 0.8]: cyl(r, Vector3(x, 0.4, -0.3), 0.07, 0.8, LOG())
+			box(r, Vector3(0.1, 0.45, 0.0), Vector3(1.4, 0.06, 0.6), mat("fur", 3, Vector3.BACK), Vector3(-6, j(4), 0))
+		2:
+			box(r, Vector3(0, 0.2, 0), Vector3(1.8, 0.4, 0.7), mat("mud", 6))
+			box(r, Vector3(0, 0.5, -0.3), Vector3(1.8, 0.6, 0.15), mat("mud", 6))
+			box(r, Vector3(0, 0.43, 0.03), Vector3(1.7, 0.08, 0.62), mat("straw", 9, Vector3.RIGHT, 0, 0, Color(0.45, 0.3, 0.15)))
+			for x in [-0.55, 0.0, 0.55]: box(r, Vector3(x, 0.62, -0.17), Vector3(0.45, 0.32, 0.12), CL(cols[int(x * 2 + 1.1) % 3]), Vector3(-12, j(8), 0))
+
+func f_vanity(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			box(r, Vector3(0, 0.72, 0), Vector3(1.0, 0.06, 0.45), W(Vector3.RIGHT))
+			legs(r, Vector3.ZERO, 0.45, 0.18, 0.7)
+			box(r, Vector3(0, 1.25, -0.2), Vector3(0.6, 0.8, 0.05), W())
+			box(r, Vector3(0, 1.25, -0.17), Vector3(0.48, 0.66, 0.02), mat("metal", 6))
+			cyl(r, Vector3(0.3, 0.8, 0.05), 0.12, 0.1, mat("clay", 6), Vector3.ZERO, 0.08, 10)
+		1:
+			cyl(r, Vector3(0, 0.36, 0), 0.25, 0.72, LOG(), Vector3.ZERO, -1.0, 8)
+			box(r, Vector3(0, 0.75, 0), Vector3(0.9, 0.08, 0.45), mat("bark", 0, Vector3.RIGHT))
+			cyl(r, Vector3(0, 1.2, -0.18), 0.28, 0.04, LOG(), Vector3(90, 0, 0), -1.0, 10)
+			cyl(r, Vector3(0, 1.2, -0.15), 0.23, 0.02, mat("metal", 6), Vector3(90, 0, 0), -1.0, 10)
+			cyl(r, Vector3(-0.25, 0.85, 0.05), 0.12, 0.12, mat("bark", 0), Vector3.ZERO, 0.09, 8)
+		2:
+			box(r, Vector3(0, 0.35, 0), Vector3(0.9, 0.7, 0.45), mat("stone", 6))
+			cyl(r, Vector3(0, 0.72, 0.02), 0.22, 0.06, mat("stone", 6), Vector3.ZERO, 0.18, 10)
+			cyl(r, Vector3(0, 0.75, 0.02), 0.17, 0.01, mat("ice", 6), Vector3.ZERO, -1.0, 10)
+			box(r, Vector3(0, 1.15, -0.2), Vector3(0.5, 0.6, 0.05), mat("metal", 6))
+			for x in [-0.3, 0.3]: box(r, Vector3(x, 1.15, -0.2), Vector3(0.06, 0.7, 0.07), mat("stone", 6))
+
+func f_clock(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			box(r, Vector3(0, 0.85, 0), Vector3(0.45, 1.7, 0.3), W())
+			box(r, Vector3(0, 1.85, 0), Vector3(0.52, 0.3, 0.33), W(Vector3.RIGHT))
+			cyl(r, Vector3(0, 1.45, 0.155), 0.17, 0.02, mat("cream", 6), Vector3(90, 0, 0), -1.0, 12)
+			box(r, Vector3(0, 1.5, 0.17), Vector3(0.02, 0.12, 0.01), mat("dark", 6))
+			box(r, Vector3(0.04, 1.45, 0.17), Vector3(0.09, 0.02, 0.01), mat("dark", 6))
+			box(r, Vector3(0, 0.75, 0.155), Vector3(0.25, 0.8, 0.02), mat("dark", 6))
+			cyl(r, Vector3(0.03, 0.55, 0.16), 0.07, 0.02, mat("gold", 6), Vector3(90, 0, 0), -1.0, 10)
+		1:
+			cyl(r, Vector3(0, 0.25, 0), 0.2, 0.5, LOG(), Vector3.ZERO, 0.24, 8)
+			cyl(r, Vector3(0, 0.75, 0), 0.25, 0.5, mat("freshwood", 0, Vector3.RIGHT), Vector3(90, 0, 0), -1.0, 12)
+			cyl(r, Vector3(0, 0.75, 0.26), 0.2, 0.02, mat("cream", 6), Vector3(90, 0, 0), -1.0, 12)
+			box(r, Vector3(0, 0.8, 0.28), Vector3(0.02, 0.12, 0.01), mat("dark", 6))
+			box(r, Vector3(0.05, 0.75, 0.28), Vector3(0.1, 0.02, 0.01), mat("dark", 6))
+		2:
+			box(r, Vector3(0, 0.03, 0), Vector3(0.4, 0.06, 0.4), W(Vector3.RIGHT))
+			box(r, Vector3(0, 0.67, 0), Vector3(0.4, 0.06, 0.4), W(Vector3.RIGHT))
+			for x in [-0.17, 0.17]: cyl(r, Vector3(x, 0.35, 0.17), 0.025, 0.6, W())
+			cyl(r, Vector3(0, 0.2, 0), 0.03, 0.26, mat("glass", 6), Vector3.ZERO, 0.14, 10)
+			cyl(r, Vector3(0, 0.48, 0), 0.14, 0.26, mat("glass", 6), Vector3.ZERO, 0.03, 10)
+			cyl(r, Vector3(0, 0.12, 0), 0.03, 0.1, mat("sand", 6), Vector3.ZERO, 0.1, 10)
+			cyl(r, Vector3(0, 0.45, 0), 0.1, 0.12, mat("sand", 6), Vector3.ZERO, 0.02, 10)
+
+func f_plant(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			pot(r, Vector3.ZERO, 0.2, 0.35)
+			fern(r, Vector3(0, 0.34, 0), 11, 0.5)
+		1:
+			cyl(r, Vector3(0, 0.2, 0), 0.18, 0.4, W(), Vector3.ZERO, 0.15, 10)
+			for y in [0.08, 0.32]: cyl(r, Vector3(0, y, 0), 0.19, 0.04, mat("metal", 6), Vector3.ZERO, -1.0, 10)
+			for i in 6:
+				var p := Vector3(j(0.12), 0.55 + rng.randf() * 0.25, j(0.12))
+				cyl(r, (p + Vector3(0, 0.4, 0)) * 0.5, 0.01, p.y - 0.4, mat("leaf", 7))
+				lump(r, p, 0.07, mat(["red", "gold", "cream"][i % 3], 6))
+			fern(r, Vector3(0, 0.38, 0), 7, 0.3)
+		2:
+			cyl(r, Vector3(0, 0.18, 0), 0.22, 0.36, mat("straw", 9, Vector3.UP, 0, 0, Color(0.4, 0.3, 0.15)), Vector3.ZERO, 0.18, 10)
+			cyl(r, Vector3(0, 0.6, 0), 0.04, 0.6, LOG())
+			for i in 7: lump(r, Vector3(j(0.25), 0.95 + j(0.15), j(0.25)), 0.18, mat("leaf", 7))
+
+func f_trash(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			cyl(r, Vector3(0, 0.3, 0), 0.22, 0.6, W(), Vector3.ZERO, 0.2, 12)
+			for y in [0.1, 0.5]: cyl(r, Vector3(0, y, 0), 0.225, 0.05, mat("metal", 6), Vector3.ZERO, 0.205, 12)
+			box(r, Vector3(0.02, 0.6, 0.05), Vector3(0.2, 0.05, 0.12), mat("cream", 6), Vector3(0, 30, 10))
+		1:
+			cyl(r, Vector3(0, 0.25, 0), 0.23, 0.5, mat("straw", 9, Vector3.UP, 0, 0, Color(0.4, 0.3, 0.15)), Vector3.ZERO, 0.17, 12)
+			cyl(r, Vector3(0, 0.5, 0), 0.24, 0.04, mat("straw", 3), Vector3.ZERO, -1.0, 12)
+		2:
+			cyl(r, Vector3(0, 0.28, 0), 0.15, 0.56, mat("clay", 6), Vector3.ZERO, 0.17, 10)
+			lump(r, Vector3(0, 0.28, 0), 0.25, mat("clay", 6))
+			cyl(r, Vector3(0, 0.57, 0), 0.13, 0.04, mat("clay", 6), Vector3.ZERO, -1.0, 10)
+
+func f_carpet(r: Node3D, v: int) -> void:
+	match v:
+		0:
+			var c := cyl(r, Vector3(0, 0.01, 0), 1.0, 0.02, CL("red", Color(0.9, 0.75, 0.35)), Vector3.ZERO, -1.0, 16)
+			c.scale = Vector3(1.0, 1, 0.65)
+			var c2 := cyl(r, Vector3(0, 0.015, 0), 0.7, 0.02, CL("blue", Color(0.9, 0.85, 0.7)), Vector3.ZERO, -1.0, 16)
+			c2.scale = Vector3(1.0, 1, 0.65)
+		1:
+			var poly := PackedVector2Array()
+			for i in 14:
+				var a := float(i) / 14 * TAU
+				var rr := 0.75 + (0.25 if i in [2, 5, 9, 12] else 0.0) + j(0.06)
+				poly.append(Vector2(cos(a) * rr * 1.2, sin(a) * rr * 0.8))
+			slab(r, poly, 0.03, Vector3(0, 0.015, 0), Vector3(-90, 0, 0), mat("cream", 7))
+		2:
+			box(r, Vector3(0, 0.01, 0), Vector3(1.8, 0.02, 1.1), mat("straw", 9, Vector3.RIGHT, 0, 0, Color(0.3, 0.45, 0.35)))
+			for x in [-0.92, 0.92]:
+				for k in 6: box(r, Vector3(x * (1.0 + j(0.03)), 0.01, -0.45 + k * 0.18), Vector3(0.1, 0.015, 0.03), mat("straw", 6))
+
+func f_window(r: Node3D, v: int) -> void:
+	var y := 1.3
+	box(r, Vector3(0, y, -0.06), Vector3(1.6, 2.0, 0.1), mat("freshwood", 0, Vector3.UP)).set_instance_shader_parameter("tint", 0.8)
+	match v:
+		0:
+			box(r, Vector3(0, y, 0), Vector3(0.7, 0.8, 0.04), mat("glass", 6))
+			for d in [[0, 0.43, 0.8, 0.07], [0, -0.43, 0.9, 0.09], [-0.38, 0, 0.07, 0.9], [0.38, 0, 0.07, 0.9]]: box(r, Vector3(d[0], y + d[1], 0.03), Vector3(d[2], d[3], 0.06), W())
+			for s2 in [-1, 1]: box(r, Vector3(s2 * 0.62, y, 0.1), Vector3(0.35, 0.8, 0.04), W(), Vector3(0, s2 * 25, 0))
+		1:
+			cyl(r, Vector3(0, y, 0.0), 0.47, 0.06, LOG(), Vector3(90, 0, 0), -1.0, 14)
+			cyl(r, Vector3(0, y, 0.035), 0.38, 0.02, mat("glass", 6), Vector3(90, 0, 0), -1.0, 14)
+			box(r, Vector3(0, y, 0.05), Vector3(0.05, 0.8, 0.04), W())
+			box(r, Vector3(0, y, 0.05), Vector3(0.8, 0.05, 0.04), W())
+		2:
+			box(r, Vector3(0, y, 0), Vector3(0.8, 0.7, 0.04), mat("dark", 6))
+			for i in 4: cyl(r, Vector3(-0.3 + i * 0.2, y, 0.04), 0.025, 0.75, LOG())
+			box(r, Vector3(0, y + 0.42, 0.08), Vector3(1.0, 0.2, 0.05), CL("red", Color(0.9, 0.75, 0.35)))
+			box(r, Vector3(-0.3, y + 0.05, 0.09), Vector3(0.35, 0.65, 0.03), CL("red", Color(0.9, 0.75, 0.35)), Vector3(0, 0, 4))
+
+func f_chimney(r: Node3D, v: int) -> void:
+	box(r, Vector3(0, 0.15, 0), Vector3(1.6, 0.3, 1.2), mat("thatch", 3, Vector3.BACK), Vector3(-25, 0, 0))
+	match v:
+		0:
+			for i in 5: box(r, Vector3(j(0.02), 0.25 + i * 0.25, 0), Vector3(0.55, 0.24, 0.55), mat("stone", 6), Vector3(0, j(5), 0)).set_instance_shader_parameter("tint", rng.randf_range(0.85, 1.1))
+			box(r, Vector3(0, 1.45, 0), Vector3(0.65, 0.1, 0.65), mat("stone", 6))
+		1:
+			cyl(r, Vector3(0, 0.7, 0), 0.18, 1.3, mat("clay", 6), Vector3.ZERO, 0.22, 10)
+			cyl(r, Vector3(0, 1.38, 0), 0.22, 0.1, mat("clay", 6), Vector3.ZERO, -1.0, 10)
+		2:
+			box(r, Vector3(0, 0.65, 0), Vector3(0.5, 1.2, 0.5), mat("mud", 2), Vector3(0, 0, 3))
+			for k in 4: box(r, Vector3(0.26, 0.3 + k * 0.28, 0.0), Vector3(0.04, 0.04, 0.6), LOG(), Vector3(0, 0, 3))
+
+const FURN := ["bed", "table", "stool", "shelf", "dresser", "couch", "vanity", "clock", "plant", "trash", "carpet", "window", "chimney"]
+
 const KINDS := ["abandoned", "wood", "savanna", "tundra", "desert", "lake", "stilt", "snow", "ruin", "mansion"]
 
 func _init() -> void:
@@ -850,6 +1135,23 @@ func _init() -> void:
 	ground.material_override = mat("grass", 7)
 	root3.add_child(ground)
 	var only := OS.get_environment("ONLY")
+	if OS.get_environment("SET") == "furniture":
+		fresh = true
+		indoor = true
+		ground.material_override = mat("darkwood", 0, Vector3.RIGHT)
+		for k in FURN:
+			rng.seed = hash(k)
+			var r := Node3D.new(); root3.add_child(r)
+			for v in 3:
+				var n := Node3D.new(); n.position = Vector3((v - 1) * 2.3, 0, 0); r.add_child(n)
+				call("f_" + k, n, v)
+			var tgt := Vector3(0, 0.6, 0)
+			cam.look_at_from_position(tgt + Vector3(0, 3.4, 4.0), tgt)
+			for f in 4: await process_frame
+			get_root().get_texture().get_image().save_png(OS.get_environment("OUT") + "_%s.png" % k)
+			r.free()
+		quit()
+		return
 	if OS.get_environment("SET") == "world":
 		for i in SETS.size():
 			var e: Array = SETS[i]
