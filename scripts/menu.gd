@@ -56,12 +56,21 @@ func setup(m: Node) -> void:
 	root.add_child(close)
 	tabs.tab_changed.connect(func(_i): refresh())
 
+signal closed
+
+## Opens straight on one tab (the title's Options button).
+func open_tab(i: int) -> void:
+	if not is_open: toggle()
+	tabs.current_tab = i
+	refresh()
+
 func toggle() -> void:
 	if main.battle.active: return
 	is_open = not is_open
+	if not is_open: closed.emit()
 	root.visible = is_open
 	pending_item = ""
-	main.player.process_mode = Node.PROCESS_MODE_DISABLED if is_open else Node.PROCESS_MODE_INHERIT
+	main.player.process_mode = Node.PROCESS_MODE_DISABLED if is_open or main.gen == null else Node.PROCESS_MODE_INHERIT
 	if is_open: refresh()
 
 func _box(i: int) -> VBoxContainer:
@@ -202,7 +211,7 @@ func use_item(p: Dictionary, item: String) -> String:
 			p.status = ""
 			return "%s was cured." % name
 		"revive":
-			if p.hp > 0: return "It won't have any effect."
+			if p.hp > 0 or WorldSettings.val("nuzlocke"): return "It won't have any effect."
 			p.hp = maxi(1, int(p.max_hp * float(r.fraction)))
 			return "%s was revived!" % name
 	return "It won't have any effect."
@@ -317,14 +326,10 @@ func _options() -> void:
 		Options.set_value("game_speed", Options.GAME_SPEEDS[(i + 1) % Options.GAME_SPEEDS.size()])
 		main.apply_options(); refresh()]])
 	_row(b, "Game saves by itself every 30 seconds.", [["Save now", func(): main.save.save(); main.survival.toast("Saved.")]])
-	_row(b, "Start a new world (deletes this save)." if not wipe_armed else "Tap again to delete your save and start over.",
-		[["New world" if not wipe_armed else "Yes, delete", func():
-			if wipe_armed:
-				SaveGame.wipe()
-				main.get_tree().reload_current_scene()
-			else:
-				wipe_armed = true
-				refresh()]])
+	if main.gen != null:
+		_row(b, "Save, then go back to the main menu.", [["Quit to title", func():
+			main.save.save()
+			main.get_tree().reload_current_scene()]])
 
 func _dex() -> void:
 	var b := _box(4)

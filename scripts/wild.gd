@@ -42,7 +42,7 @@ func _process(delta: float) -> void:
 				mons.erase(m)
 				m.queue_free()
 		repel -= 0.7
-		if mons.size() < MAX and repel <= 0.0 and not main.debug.flags.get("no_wild", false): _spawn(p)
+		if mons.size() < int(MAX * float(WorldSettings.val("spawns"))) and repel <= 0.0 and not main.debug.flags.get("no_wild", false): _spawn(p)
 	for m in mons:
 		m.wait -= delta
 		var floor_y: Callable = _swim_y if m.swims else main.ground_y
@@ -56,6 +56,19 @@ func _process(delta: float) -> void:
 			mons.erase(m)
 			main.battle.start(m.record, m)
 			return
+
+var _wild_pool: Array = []
+
+## Every species some route can spawn (randomized worlds draw from these).
+func _all_wild() -> Array:
+	if _wild_pool.is_empty():
+		var seen := {}
+		for r in SourceRouteData.ALLOWED_POKEMON:
+			for s in SourceRouteData.ALLOWED_POKEMON[r]:
+				if not seen.has(s) and PokemonData.texture(s) != null and not Features.Rare.HABITATS.has(s): seen[s] = true
+		_wild_pool = seen.keys()
+		_wild_pool.sort()
+	return _wild_pool
 
 func _walkable(x: float, z: float) -> bool:
 	if main.cave != null: return true
@@ -138,8 +151,10 @@ func _spawn(p: Vector3) -> void:
 		pool = pool.filter(func(s): return PokemonData.texture(s) != null and not (night and s in SourceRouteData.DAY_POKEMON) and not (not night and s in SourceRouteData.NIGHT_POKEMON))
 		if pool.is_empty(): continue
 		var species: String = pool[rng.randi() % pool.size()]
+		species = WorldSettings.swap(species, main.world_seed, _all_wild())
 		var level := clampi(3 + int(maxf(main.ground_y(x, z), 0.0) * 1.2) + rng.randi_range(-1, 3), 2, 40)
 		if swim: level = clampi(8 + int(minf(main.gen.water_depth(x, z), 12.0) * 2.0) + rng.randi_range(-2, 3), 4, 40)
+		level = clampi(roundi(level * float(WorldSettings.val("wild_level"))), 2, 100)
 		var legend: String = "" if swim else main.features.legend_for(x, z)
 		if legend != "":
 			species = legend

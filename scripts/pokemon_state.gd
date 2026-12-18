@@ -171,7 +171,7 @@ static func ensure_core(source: Dictionary, rng: RandomNumberGenerator = null) -
 
 static func ensure_shiny(record: Dictionary, rng: RandomNumberGenerator = null) -> void:
     var known := record.has("shiny") or record.has("is_shiny") or record.has("isShiny")
-    var shiny := PokemonData.is_shiny(record) if known else _usable_rng(rng).randi_range(0, SHINY_RATE - 1) == 0
+    var shiny := PokemonData.is_shiny(record) if known else _usable_rng(rng).randi_range(0, int(WorldSettings.val("shiny")) - 1) == 0
     record["shiny"] = shiny
     record["is_shiny"] = shiny
 

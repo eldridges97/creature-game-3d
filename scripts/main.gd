@@ -27,6 +27,8 @@ var load_layer: CanvasLayer
 var load_bar: ProgressBar
 var load_text: Label
 var build_pending := 0       # frames until the waiting island is built (lets the loading screen draw)
+var title: TitleMenu = null    # main menu, until a world is picked
+var edge_note := 0.0          # cooldown on the world-edge message
 var edge_wait := false       # held at the crossing line until the next island is ready
 var pad: TouchPad
 var task_id := -1
@@ -218,28 +220,59 @@ func _ready() -> void:
 	add_child(music)
 	world_seed = int(Time.get_unix_time_from_system()) % 100000
 	var args := OS.get_cmdline_user_args()
-	var loaded := {}
 	if OS.get_environment("PW3D_SHOT") != "":
+		# Shots and tests skip the title: default world, seed from the command line.
+		WorldSettings.use({})
 		get_tree().create_timer(3.0).timeout.connect(func():
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("PW3D_SHOT") + "_loading.png"))
 		party.team.append(BattleEngine.make_pokemon("charmander", 8))
 		survival.bag["POKE BALL"] = 10
-	elif SaveGame.exists():
-		loaded = save.load_data()
-	if not loaded.is_empty():
-		save.restore(loaded)
-		_start("", loaded.pos)
+		if args.size() >= 1: world_seed = int(args[0])
+		home_type = args[1] if args.size() >= 2 else ""
+		_start("")
 		return
-	if OS.get_environment("PW3D_SHOT") == "":
+	_title()
+
+## The main menu over a still picture until a world is picked.
+func _title() -> void:
+	player.process_mode = Node.PROCESS_MODE_DISABLED
+	title = TitleMenu.new()
+	add_child(title)
+	title.play.connect(func(i: int):
+		SaveGame.slot = i
+		var d := save.load_data()
+		if d.is_empty():
+			title.show_page("slots")
+			return
+		_close_title()
+		save.restore(d)
+		_start("", d.pos))
+	title.new_world.connect(func(i: int, settings: Dictionary, sd: int):
+		SaveGame.slot = i
+		SaveGame.wipe(i)
+		_close_title()
+		WorldSettings.use(settings)
+		world_seed = sd
+		home_type = String(settings.get("first_type", ""))
+		if home_type == "" and not (settings.get("types", []) as Array).is_empty():
+			var ok: Array = settings.types
+			home_type = ok[absi(hash([sd, 0, 0, 3])) % ok.size()]
 		# As in the old build: you start with a Machop, a sleeping bag and an escape rope.
 		party.team.append(BattleEngine.make_pokemon("machop", 5))
 		menu.caught["machop"] = 1
 		survival.bag["SLEEPING BAG"] = 1
 		survival.bag["ESCAPE ROPE"] = 1
 		survival._show()
-	if args.size() >= 1: world_seed = int(args[0])
-	home_type = args[1] if args.size() >= 2 else ""
-	_start("")
+		_start(""))
+	title.open_options.connect(func():
+		title.visible = false
+		menu.open_tab(6))
+	menu.closed.connect(func():
+		if title != null: title.visible = true)
+
+func _close_title() -> void:
+	title.queue_free()
+	title = null
 
 ## Loading screen: dark cover, a line of text and a progress bar.
 func _build_loading() -> void:
@@ -410,8 +443,12 @@ static func gen_of(species: String) -> int:
 	return 9
 
 ## Island shape: from its seed, as in the old build ("" lets the generator roll).
+## A world with only some types allowed picks one of those per island.
 func island_type(wx: int, wy: int) -> String:
-	return home_type if wx == 0 and wy == 0 else ""
+	if wx == 0 and wy == 0 and home_type != "": return home_type
+	var ok := WorldSettings.allowed_types()
+	if ok.size() == IslandGen.TYPES.size(): return ""
+	return ok[absi(hash([world_seed, wx, wy, 3])) % ok.size()]
 
 func _start(t: String, at = null) -> void:
 	if task_id >= 0: return
@@ -477,6 +514,15 @@ func _edge_check() -> void:
 		else: dir.x = 0
 	if dir == Vector2i.ZERO or not (player.surfing or player.flying): return
 	var want := Vector2i(world_x + dir.x, world_y + dir.y)
+	# A sized world ends at its last islands.
+	var lim_i: int = WorldSettings.val("size")
+	if lim_i > 0 and (absi(want.x) > lim_i or absi(want.y) > lim_i):
+		if edge_note <= 0.0: survival.toast("Open sea as far as you can see. This is the edge of the world.")
+		edge_note = 8.0
+		var hold := GAP * 0.5 - 1.0
+		player.global_position = Vector3(clampf(p.x, -hold, s - 1.0 + hold), p.y, clampf(p.z, -hold, s - 1.0 + hold))
+		edge_wait = false
+		return
 	# Finish whatever island is being made first: one made for another edge
 	# used to stay "running" forever and block every crossing after it.
 	if job_task >= 0 and WorkerThreadPool.is_task_completed(job_task):
@@ -498,6 +544,7 @@ func _edge_check() -> void:
 		_queue_build()
 
 func _process(delta: float) -> void:
+	edge_note -= delta
 	if player != null: RenderingServer.global_shader_parameter_set("player_pos", player.global_position)
 	if task_id >= 0 and WorkerThreadPool.is_task_completed(task_id):
 		WorkerThreadPool.wait_for_task_completion(task_id)

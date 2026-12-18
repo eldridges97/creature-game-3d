@@ -20,6 +20,8 @@ var enemy_bar: Label
 var player_bar: Label
 var buttons: GridContainer
 var ctx := {}             # boss: save key, art: species art, music
+var nuz_done := {}        # Nuzlocke: islands whose one encounter is used (saved)
+var nuz_blocked := false  # this battle can't be caught (Nuzlocke)
 var safari := {}          # no team: bait, rock and Safari Balls (source_safari_rules.gd)
 const Safari = preload("res://scripts/source_safari_rules.gd")
 
@@ -82,6 +84,12 @@ func start(record: Dictionary, actor: MonActor, context := {}) -> void:
 	if main.menu.is_open: main.menu.toggle()
 	if main.debug.is_open: main.debug.toggle()
 	ctx = context
+	# Nuzlocke: only the first wild encounter on each island may be caught.
+	nuz_blocked = false
+	if WorldSettings.val("nuzlocke") and not ctx.has("boss") and not ctx.has("legend"):
+		var k: String = main.save.key()
+		nuz_blocked = nuz_done.has(k)
+		nuz_done[k] = true
 	lead = main.party.lead()
 	safari = {}
 	if lead.is_empty():
@@ -193,7 +201,7 @@ func _fight(mv: String) -> void:
 func _after() -> void:
 	if wild.hp <= 0:
 		await _pause("The wild %s fainted!" % _name(wild))
-		var exp := BattleEngine.experience_reward(wild)
+		var exp := maxi(1, roundi(BattleEngine.experience_reward(wild) * float(WorldSettings.val("exp"))))
 		await _pause("%s gained %d EXP." % [_name(lead), exp])
 		main.sfx("xp-gain1")
 		for m in BattleEngine.grant_experience(lead, exp):
@@ -206,8 +214,13 @@ func _after() -> void:
 		await _pause("%s fainted!" % _name(lead))
 		var next: Dictionary = main.party.lead()
 		if next.is_empty():
+			if WorldSettings.val("hardcore"):
+				await _pause("Your whole team has fallen. In hardcore, this world is lost.")
+				SaveGame.wipe()
+				main.get_tree().reload_current_scene()
+				return
 			await _pause("You have no Pokémon left... You rushed back to safety.")
-			main.party.heal_all()
+			if not WorldSettings.val("nuzlocke"): main.party.heal_all()
 			main.blackout()
 			_end(false)
 			return
@@ -217,7 +230,13 @@ func _after() -> void:
 	busy = false
 	_menu()
 
+func _nuz_says_no() -> bool:
+	if not nuz_blocked: return false
+	_say("Nuzlocke: you already had this island's encounter.")
+	return true
+
 func _ball(ball := "POKE BALL") -> void:
+	if _nuz_says_no(): return
 	if not main.survival.take(ball):
 		_say("No %s left. Craft balls from apricorns at a campfire." % ball.capitalize())
 		return
@@ -228,6 +247,7 @@ func _ball(ball := "POKE BALL") -> void:
 		"surfing": main.player.surfing, "fishing": wild_actor == null})
 	if ball == "MASTER BALL": rate = 255
 	var threshold := SourceBattleRules.catch_threshold(wild, rate)
+	if ball != "MASTER BALL": threshold = mini(255, roundi(threshold * float(WorldSettings.val("catch"))))
 	if rng.randi_range(0, 255) <= threshold:
 		main.sfx("catch_fanfare")
 		main.menu.caught[PokemonData.canonical_species(wild.species)] = 1
@@ -254,6 +274,7 @@ func _safari_throw(bait: bool) -> void:
 	await _safari_turn()
 
 func _safari_ball() -> void:
+	if _nuz_says_no(): return
 	var ball := "SAFARI BALL" if int(main.survival.bag.get("SAFARI BALL", 0)) > 0 else "POKE BALL"
 	if not main.survival.take(ball):
 		_say("No balls left! Craft some, or run.")
@@ -303,4 +324,10 @@ func _end(won: bool, got := false) -> void:
 	busy = false
 	active = false
 	main.player.process_mode = Node.PROCESS_MODE_INHERIT
+	# Nuzlocke: the fainted are gone for good.
+	if WorldSettings.val("nuzlocke"):
+		for p in main.party.team.duplicate():
+			if int(p.hp) <= 0:
+				main.party.team.erase(p)
+				main.survival.toast("%s is gone for good." % PokemonData.battle_display_name(p.species))
 	main.party.changed()

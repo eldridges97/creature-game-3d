@@ -109,14 +109,21 @@ func is_night() -> bool:
 
 func season() -> int:
 	if OS.get_environment("PW3D_SEASON") != "": return int(OS.get_environment("PW3D_SEASON"))
-	return int(floor(time / SEASON_DAYS)) % 4
+	var fixed := ["spring", "summer", "autumn", "winter"].find(String(WorldSettings.val("seasons")))
+	if fixed >= 0: return fixed
+	return int(floor(time / season_days())) % 4
+
+## Days per season: 12, or 24 for long seasons.
+func season_days() -> float:
+	return SEASON_DAYS * (2.0 if WorldSettings.val("seasons") == "long" else 1.0)
 
 ## Season as a number for the shaders: whole in a season, stepping up by
 ## eighths through its last two days towards the next one.
 func season_blend() -> float:
 	if OS.get_environment("PW3D_SEASON") != "": return float(OS.get_environment("PW3D_SEASON"))
-	var into := fmod(time, SEASON_DAYS)
-	var t := clampf((into - (SEASON_DAYS - TRANSITION_DAYS)) / TRANSITION_DAYS, 0.0, 1.0)
+	if ["spring", "summer", "autumn", "winter"].has(String(WorldSettings.val("seasons"))): return float(season())
+	var into := fmod(time, season_days())
+	var t := clampf((into - (season_days() - TRANSITION_DAYS)) / TRANSITION_DAYS, 0.0, 1.0)
 	return float(season()) + floor(t * BLEND_STEPS) / BLEND_STEPS
 
 func label() -> String:
@@ -228,12 +235,12 @@ func _allowed() -> Array:
 
 func _roll() -> void:
 	weather_left = rng.randf_range(240.0, 480.0)
-	if not Options.get_value("weather_events"):
+	if not Options.get_value("weather_events") or WorldSettings.val("weather") == "off":
 		weather = "clear"
 		return
 	var ok := _allowed()
 	var here := _here()
-	var w := {"clear": 1.0, "rain": 0.35 * (1.0 - arid * 0.8), "storm": 0.1 * (1.0 - arid * 0.8),
+	var w := {"clear": 3.0 if WorldSettings.val("weather") == "less" else 1.0, "rain": 0.35 * (1.0 - arid * 0.8), "storm": 0.1 * (1.0 - arid * 0.8),
 		"fog": 0.15 if here in ["swamp", "woods", "cold"] else 0.07, "snow": 0.35, "blizzard": 0.12,
 		"sandstorm": 0.35, "ashfall": 0.45, "petals": 0.25, "leaves": 0.3}
 	var total := 0.0

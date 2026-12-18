@@ -54,6 +54,7 @@ func biome_at(x: float, z: float) -> String:
 
 ## A roaming legendary for this spot, or "".
 func legend_for(x: float, z: float) -> String:
+	if not WorldSettings.val("legendaries"): return ""
 	var biome := biome_at(x, z)
 	var w: String = main.clock.weather
 	var weather: Array = {"clear": ["clear"], "rain": ["rain", "storm"], "snow": ["snow", "blizzard"], "fog": ["fog"]}.get(w, [w])
@@ -205,7 +206,7 @@ func pedestal_recipes() -> Array:
 
 func wake_regi(r: Dictionary) -> void:
 	var species := String(r.name).to_lower()
-	if main.menu.caught.has(species):
+	if main.menu.caught.has(species) or not WorldSettings.val("legendaries"):
 		main.survival.toast("Only silence answers.")
 		return
 	if not main.survival.can_craft(r):

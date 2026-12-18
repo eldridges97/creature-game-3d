@@ -1957,7 +1957,7 @@ func near_cave(i: int, j: int) -> bool:
 func _sites() -> void:
 	var picks := []
 	var _mansion_roll := rng.randf()
-	if rng.randf() < 0.5: picks.append(["ruins", 4, 4])
+	if rng.randf() < 0.5 and WorldSettings.val("structures"): picks.append(["ruins", 4, 4])
 	for p in picks:
 		var found: Array[Vector2i] = []
 		for j in range(12, SIZE - 12, 3):
@@ -1986,6 +1986,8 @@ func _spire_plan() -> void:
 	spire = Vector2(-1, -1)
 	spire_nest = Vector2(-1, -1)
 	_floes.clear()
+	# The bird landmarks are structures and legendaries both.
+	if not WorldSettings.val("structures") or not WorldSettings.val("legendaries"): return
 	spire_bird = "articuno" if _sum(TEMP_BIAS) <= -0.15 else ("moltres" if is_volcanic() else "zapdos")
 	if OS.get_environment("PW3D_BIRD") != "": spire_bird = OS.get_environment("PW3D_BIRD")
 	spire_r = {"articuno": 11.0, "zapdos": 10.0, "moltres": 9.0}[spire_bird]
