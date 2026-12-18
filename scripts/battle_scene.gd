@@ -7,6 +7,7 @@ extends SubViewportContainer
 
 const MON_SH := preload("res://shaders/battle_mon.gdshader")
 const GROUND_SH := preload("res://shaders/battle_ground.gdshader")
+const PAD_TOP := 0.115
 const PX := 0.03                     # metres per sprite pixel
 const ENEMY := Vector3(2.4, 0, -1.5)
 const PLAYER := Vector3(-1.4, 0, 3.6)
@@ -95,7 +96,7 @@ func _init() -> void:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		sh.material_override = m
-		sh.position = at + Vector3(0, 0.1, 0)
+		sh.position = at + Vector3(0, 0.108, 0)
 		sh.scale = Vector3(1.1, 1, 0.55)
 		world.add_child(sh)
 
@@ -118,15 +119,19 @@ static func feet(tex: Texture2D, frame_h: int) -> float:
 	var img := tex.get_image()
 	if img != null:
 		if img.is_compressed(): img.decompress()
-		for y in range(frame_h - 1, -1, -1):
-			var hit := false
-			for x in range(0, img.get_width(), 2):
-				if img.get_pixel(x, y).a > 0.5:
-					hit = true
+		# Lowest opaque row over every frame of the sheet.
+		var low := -1
+		for r in int(img.get_height() / frame_h):
+			for y in range(frame_h - 1, low, -1):
+				var hit := false
+				for x in img.get_width():
+					if img.get_pixel(x, r * frame_h + y).a > 0.5:
+						hit = true
+						break
+				if hit:
+					low = y
 					break
-			if hit:
-				f = float(frame_h - 1 - y) / frame_h
-				break
+		if low >= 0: f = float(frame_h - 1 - low) / frame_h
 	_feet[key] = f
 	return f
 
@@ -150,7 +155,8 @@ func set_mon(which: String, tex: Texture2D, grid := Vector2i(1, 1), frames := 1,
 	m.set_shader_parameter("seed", rng.randf() * 10.0)
 	m.set_shader_parameter("sink", 0.0)
 	m.set_shader_parameter("flash", 0.0)
-	mi.position = ENEMY if which == "enemy" else PLAYER
+	# Stand on the pad's top face (pads are 0.1 tall), never in it.
+	mi.position = (ENEMY if which == "enemy" else PLAYER) + Vector3(0, PAD_TOP, 0)
 
 func hit(which: String) -> void:
 	var m := (enemy if which == "enemy" else player).material_override as ShaderMaterial
@@ -219,7 +225,7 @@ func build(place: String, time: float, cave_kind := -1, seed_value := 0, sky_wea
 			var c: Vector3 = [ENEMY, PLAYER][k % 2]
 			var a := rng.randf() * TAU
 			var at := c + Vector3(cos(a), 0, sin(a)) * rng.randf_range(2.6, 3.8)
-			if at.z > c.z - 1.0: continue   # only behind the pads, never over the sprites
+			if at.z > c.z - 1.0 or _in_view(at): continue   # behind the pads, never over a sprite
 			_put(Plants3D.mesh(pn, rng.randi() % 3), at, Plants3D.size(pn) * 0.8, null)
 	intro = 1.0
 	focus = Vector3.ZERO
@@ -349,6 +355,16 @@ func _weather_fx() -> void:
 		"leaves": _particles(Color(0.85, 0.5, 0.15, 0.95), Vector2(0.12, 0.09), 90, Vector3(0.6, -1, 0), 1.2, 8.0)
 	if weather in ["sandstorm", "blizzard"]:
 		for p in fx: p.emission_box_extents = Vector3(14, 4, 6); p.position = Vector3(-10, 3, -1.5)
+
+## True when something here would stand between the camera and a Pokémon.
+func _in_view(at: Vector3) -> bool:
+	var p := Vector2(at.x, at.z)
+	for mon in [ENEMY, PLAYER]:
+		var a := Vector2(CAM.x, CAM.z)
+		var b := Vector2(mon.x, mon.z)
+		var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.2)
+		if p.distance_to(a.lerp(b, t)) < 2.6: return true
+	return false
 
 func _spot(sea: bool) -> Vector3:
 	for k in 12:
