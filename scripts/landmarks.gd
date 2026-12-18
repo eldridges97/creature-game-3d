@@ -165,7 +165,22 @@ func _ruins(gen: IslandGen, c: Vector2i) -> void:
 		if rooms > 0 and sin(a) < -0.5: continue   # open toward the rooms
 		_sprite("ruins1_pillar1_broken" if rng.randf() < 0.35 else "ruins1_pillar1", p, true)
 	portal = Vector3(c.x + 0.5, y, c.y + 0.5)
-	_floor("unown_portal", Rect2(c.x - 0.25, c.y - 0.25, 1.5, 1.5), y + 0.02)
+	# The portal: a ring of carved stones round a glowing pool of letters.
+	var pr := Node3D.new()
+	var stn := kit.mat(BuildKit.RUIN[plan[0]].stone, 1, Vector3.UP, 0.2)
+	for k in 10:
+		var a2 := TAU * k / 10.0
+		kit.box(pr, Vector3(cos(a2) * 0.95, 0.06, sin(a2) * 0.95), Vector3(0.42, 0.12, 0.3), stn, Vector3(0, -rad_to_deg(a2) + 90.0, 0))
+		if k % 2 == 0: kit.box(pr, Vector3(cos(a2) * 0.95, 0.125, sin(a2) * 0.95), Vector3(0.1, 0.01, 0.1), kit.mat("dark", 6), Vector3(0, -rad_to_deg(a2), 0))
+	kit.cyl(pr, Vector3(0, 0.03, 0), 0.8, 0.04, kit.mat("dark", 6), Vector3.ZERO, -1.0, 16)
+	kit.cyl(pr, Vector3(0, 0.05, 0), 0.62, 0.03, kit.mat("glowcyan", 6), Vector3.ZERO, -1.0, 16)
+	_baked(pr, Vector3(c.x + 0.5, y, c.y + 0.5), root, false)
+	var gl := OmniLight3D.new()
+	gl.light_color = Color(0.5, 0.85, 1.0)
+	gl.omni_range = 4.0
+	gl.light_energy = 0.8
+	gl.position = Vector3(c.x + 0.5, y + 0.8, c.y + 0.5)
+	root.add_child(gl)
 	_sprite("ruins_statue1", Vector3(c.x + 0.5, y, c.y - 2.4), true)
 
 ## Where the player is, for spawns and music: "mansion", "ruins" or "".

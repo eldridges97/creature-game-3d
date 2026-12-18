@@ -589,6 +589,7 @@ static func _batch(parent: Node3D, name: String, list: Array, rng: RandomNumberG
 	var path := "res://assets/cave/%s.png" % name.trim_prefix("cave:") if name.begins_with("cave:") else "res://assets/flora/%s.png" % name
 	var tex: Texture2D = load(path)
 	if tex == null: return null
+	if OS.get_environment("PW3D_SPRITES") != "": print("SPRITE ", name, " ", list.size())
 	var size := Vector2(tex.get_width(), tex.get_height()) * PX
 	var quad := QuadMesh.new()
 	quad.size = size
