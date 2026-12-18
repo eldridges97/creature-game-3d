@@ -297,6 +297,8 @@ func _title_idle() -> void:
 func _title_hud(on: bool) -> void:
 	ui_layer.visible = on
 	pad.get_parent().visible = on
+	# Hidden isn't enough: the pad still took taps and keys under the title.
+	pad.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
 	player.visible = on
 
 ## Loading screen: dark cover, a line of text and a progress bar.
@@ -436,6 +438,7 @@ func _input(event: InputEvent) -> void:
 			set_fullscreen(DisplayServer.window_get_mode() != DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
 			get_viewport().set_input_as_handled()
 			return
+	if title != null: return   # the title keeps one fixed zoom
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: _set_zoom(zoom / 1.15)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN: _set_zoom(zoom * 1.15)

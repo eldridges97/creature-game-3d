@@ -50,9 +50,10 @@ func reset_world(root: Node3D) -> void:
 	stations.clear()
 
 func _unhandled_input(e: InputEvent) -> void:
+	if main.title != null: return
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode == KEY_E: act()
-		if e.keycode == KEY_C or e.keycode == KEY_ESCAPE: main.menu.toggle()
+		if (e.keycode == KEY_C or e.keycode == KEY_ESCAPE) and main.title == null: main.menu.toggle()
 
 func give(item: String, n := 1) -> void:
 	bag[item] = int(bag.get(item, 0)) + n

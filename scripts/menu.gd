@@ -61,13 +61,17 @@ signal closed
 ## Opens straight on one tab (the title's Options button).
 func open_tab(i: int) -> void:
 	if not is_open: toggle()
+	# From the title only Options: there is no game to show yet.
+	for t in tabs.get_tab_count(): tabs.set_tab_hidden(t, main.title != null and t != i)
 	tabs.current_tab = i
 	refresh()
 
 func toggle() -> void:
 	if main.battle.active: return
 	is_open = not is_open
-	if not is_open: closed.emit()
+	if not is_open:
+		for t in tabs.get_tab_count(): tabs.set_tab_hidden(t, false)
+		closed.emit()
 	root.visible = is_open
 	pending_item = ""
 	main.player.process_mode = Node.PROCESS_MODE_DISABLED if is_open or main.gen == null else Node.PROCESS_MODE_INHERIT
