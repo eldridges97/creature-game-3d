@@ -31,6 +31,19 @@ var quick_icon: TextureRect
 var quick_label: Label
 var quick_pick := "POKE BALL"
 var fade: ColorRect
+var side_tab: Button
+var msg_panel: Panel
+var status_root: Control
+var status_mine := true
+var status_pick := 0
+var move_card: Control
+var move_pick := 0
+# Champions-style colours.
+const CH_BG := Color(0.2, 0.17, 0.48, 0.9)
+const CH_ROW := Color(0.3, 0.26, 0.66, 0.92)
+const CH_PILL := Color(0.4, 0.36, 0.86)
+const CH_FOE := Color(0.62, 0.14, 0.3)
+const CH_LIME := Color(0.82, 0.95, 0.22)
 const BALLS := ["POKE BALL", "GREAT BALL", "ULTRA BALL", "MASTER BALL", "QUICK BALL", "DUSK BALL", "TIMER BALL", "NET BALL",
 	"DIVE BALL", "NEST BALL", "HEAL BALL", "DREAM BALL", "HEAVY BALL", "LURE BALL", "FRIEND BALL", "LOVE BALL",
 	"LEVEL BALL", "FAST BALL", "MOON BALL", "PARK BALL", "SAFARI BALL"]
@@ -71,6 +84,7 @@ func setup(m: Node) -> void:
 	player_hud = _hud(Vector2(0.5, 0.52), true)
 	# Bottom: the message box, commands on its right.
 	var panel := Panel.new()
+	msg_panel = panel
 	panel.anchor_left = 0.01; panel.anchor_top = 0.735; panel.anchor_right = 0.99; panel.anchor_bottom = 0.985
 	panel.add_theme_stylebox_override("panel", _sb(Color(0.11, 0.14, 0.21, 0.96), Color(0.82, 0.86, 0.95), 4, 16))
 	box.add_child(panel)
@@ -90,9 +104,23 @@ func setup(m: Node) -> void:
 	back_btn.anchor_left = 0.835; back_btn.anchor_top = 0.755; back_btn.anchor_right = 0.975; back_btn.anchor_bottom = 0.965
 	box.add_child(back_btn)
 	_quick_setup()
-	var info := _make_btn("i", Color(0.28, 0.42, 0.7), _info, true, 34)
-	info.anchor_left = 0.925; info.anchor_top = 0.03; info.anchor_right = 0.982; info.anchor_bottom = 0.13
-	box.add_child(info)
+	# Side tab: the Champions-style status screen.
+	side_tab = _make_btn("I\nN\nF\nO", CH_PILL, func(): _status_screen(false), true, 22)
+	side_tab.anchor_left = 0.955; side_tab.anchor_top = 0.14; side_tab.anchor_right = 1.0; side_tab.anchor_bottom = 0.43
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		var sb := side_tab.get_theme_stylebox(st) as StyleBoxFlat
+		sb.corner_radius_top_right = 0; sb.corner_radius_bottom_right = 0
+		sb.set_content_margin_all(2)
+	box.add_child(side_tab)
+	status_root = Control.new()
+	status_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	status_root.visible = false
+	box.add_child(status_root)
+	move_card = Control.new()
+	move_card.set_anchors_preset(Control.PRESET_FULL_RECT)
+	move_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	move_card.visible = false
+	box.add_child(move_card)
 	popup = Panel.new()
 	popup.anchor_left = 0.17; popup.anchor_top = 0.05; popup.anchor_right = 0.83; popup.anchor_bottom = 0.74
 	popup.add_theme_stylebox_override("panel", _sb(Color(0.11, 0.14, 0.21, 0.97), Color(0.82, 0.86, 0.95), 4, 18))
@@ -310,6 +338,12 @@ func _say(s: String) -> void:
 ## Main commands: FIGHT, BAG, POKéMON, RUN (Safari: BALL, BAIT, ROCK, RUN).
 func _menu(prompt := true) -> void:
 	_close_popup()
+	move_card.visible = false
+	buttons.visible = true
+	player_hud.panel.visible = true
+	side_tab.visible = true
+	msg_panel.visible = true
+	if status_root.visible: _close_status()
 	_clear_buttons()
 	_place_buttons(false)
 	if safari:
@@ -325,22 +359,125 @@ func _menu(prompt := true) -> void:
 		if prompt: _say("What will %s do?" % _name(lead))
 	_quick_refresh()
 
-## FIGHT: the lead's moves, by type colour, with PP.
-func _moves() -> void:
+## FIGHT (Champions-style): move pills on the right with PP and how
+## well they hit the foe; the picked move's card on the left (category,
+## power, accuracy, what it does). Tap a move to read it, tap again to use.
+func _moves(pick := -1) -> void:
+	if move_desc.is_empty() and FileAccess.file_exists("res://data/move_desc.json"):
+		move_desc = JSON.parse_string(FileAccess.get_file_as_string("res://data/move_desc.json"))
 	_close_popup()
 	_clear_buttons()
-	_place_buttons(true)
+	buttons.visible = false
+	text.visible = false
+	back_btn.visible = false
 	quick.visible = false
+	side_tab.visible = false
+	msg_panel.visible = false
+	player_hud.panel.visible = false
+	if pick >= 0: move_pick = pick
+	move_pick = clampi(move_pick, 0, maxi(0, lead.moves.size() - 1))
+	for c in move_card.get_children(): c.queue_free()
+	move_card.visible = true
+	move_card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var pp: Dictionary = lead.get("pp", {}) if typeof(lead.get("pp")) == TYPE_DICTIONARY else {}
 	var any := false
 	for mv in lead.moves: if int(pp.get(mv, 1)) > 0: any = true
-	for mv in lead.moves:
-		var info := PokemonData.move_info(String(mv))
+	var foe_types := BattleEngine._battle_types(wild)
+	for i in lead.moves.size():
+		var mv: String = lead.moves[i]
+		var info := PokemonData.move_info(mv)
 		var ty := String(info.get("type", "NORMAL")).to_upper()
+		var col: Color = TYPE_COL.get(ty, Color(0.5, 0.5, 0.55))
 		var left := int(pp.get(mv, -1))
-		var sub := ty + ("   PP %d/%d" % [left, int(info.get("pp", left))] if left >= 0 else "")
-		_cmd(String(mv).replace("_", " ").capitalize() + "\n" + sub, TYPE_COL.get(ty, Color(0.5, 0.5, 0.55)), _fight.bind(mv), left != 0 or not any, 22)
-	for k in 4 - lead.moves.size(): _cmd("-", Color(0.3, 0.32, 0.38), func(): pass, false)
+		var usable := left != 0 or not any
+		var on: bool = i == move_pick
+		var pill := Button.new()
+		pill.anchor_left = 0.6 if not on else 0.575; pill.anchor_right = 0.985
+		pill.anchor_top = 0.345 + i * 0.118; pill.anchor_bottom = pill.anchor_top + 0.106
+		var sb := _sb(CH_LIME if on else CH_BG, Color.WHITE if on else CH_PILL, 3, 30)
+		sb.skew = Vector2(0.25, 0)
+		for st in ["normal", "hover", "pressed", "focus"]: pill.add_theme_stylebox_override(st, sb)
+		pill.add_theme_stylebox_override("disabled", _sb(Color(0.15, 0.13, 0.3, 0.8), CH_PILL.darkened(0.4), 3, 30))
+		pill.disabled = not usable
+		pill.pressed.connect(func():
+			if busy: return
+			if move_pick == i: _fight(mv)
+			else: _moves(i))
+		move_card.add_child(pill)
+		var chip := Panel.new()
+		chip.add_theme_stylebox_override("panel", _sb(col, col.lightened(0.3), 2, 22))
+		chip.anchor_top = 0.14; chip.anchor_bottom = 0.86; chip.anchor_left = 0.03; chip.anchor_right = 0.03
+		chip.offset_right = 46
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pill.add_child(chip)
+		var tl := _lbl(ty.substr(0, 3), 15, Color.WHITE)
+		tl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		chip.add_child(tl)
+		var dark := Color(0.12, 0.1, 0.25) if on else Color.WHITE
+		var nm := _lbl(mv.replace("_", " ").capitalize(), 26, dark)
+		nm.position = Vector2(66, 2)
+		pill.add_child(nm)
+		var eff := ""
+		if int(info.get("power", 0)) > 0 or String(info.get("category", "")) != "STATUS":
+			var m := BattleEngine.effectiveness(ty, foe_types)
+			eff = "No effect" if m == 0.0 else ("Not very effective" if m < 1.0 else ("Effective" if m == 1.0 else ("Super effective" if m < 4.0 else "Extremely effective")))
+		if eff != "":
+			var el := _lbl("◆ " + eff, 17, dark if on else (Color(1, 0.75, 0.4) if eff.begins_with("Super") or eff.begins_with("Ext") else Color(0.78, 0.8, 0.95)))
+			el.position = Vector2(68, 36)
+			pill.add_child(el)
+		if left >= 0:
+			var pl := _lbl("%d/%d" % [left, int(info.get("pp", left))], 22, dark)
+			pl.anchor_left = 1.0; pl.anchor_right = 1.0; pl.offset_left = -110; pl.offset_right = -20; pl.offset_top = 14
+			pl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			pill.add_child(pl)
+	var back := _make_btn("BACK", CH_PILL, _leave_moves, true, 22)
+	back.anchor_left = 0.82; back.anchor_right = 0.985; back.anchor_top = 0.82; back.anchor_bottom = 0.9
+	if lead.moves.size() > 4: back.visible = false
+	move_card.add_child(back)
+	# The picked move's card, over the message box.
+	if lead.moves.is_empty(): return
+	var mv2: String = lead.moves[move_pick]
+	var inf := PokemonData.move_info(mv2)
+	var card := Panel.new()
+	card.add_theme_stylebox_override("panel", _sb(CH_BG, CH_PILL, 3, 16))
+	card.anchor_left = 0.01; card.anchor_right = 0.56; card.anchor_top = 0.62; card.anchor_bottom = 0.985
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	move_card.add_child(card)
+	var cells := [["Category", String(inf.get("category", "")).capitalize()], ["Power", str(int(inf.power)) if int(inf.get("power", 0)) > 1 else "—"],
+		["Accuracy", str(int(inf.accuracy)) if int(inf.get("accuracy", 0)) > 0 else "—"]]
+	for k in 3:
+		var hd := Panel.new()
+		hd.add_theme_stylebox_override("panel", _sb(CH_PILL, CH_PILL, 0, 10))
+		hd.anchor_left = 0.02 + k * 0.327; hd.anchor_right = hd.anchor_left + 0.31; hd.anchor_top = 0.06; hd.anchor_bottom = 0.22
+		hd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card.add_child(hd)
+		var hl := _lbl(cells[k][0], 18, Color.WHITE)
+		hl.set_anchors_preset(Control.PRESET_FULL_RECT); hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; hl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		hd.add_child(hl)
+		var vl := _lbl(cells[k][1], 24, Color.WHITE)
+		vl.anchor_left = hd.anchor_left; vl.anchor_right = hd.anchor_right; vl.anchor_top = 0.23; vl.anchor_bottom = 0.4
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		card.add_child(vl)
+	var d := _lbl(String(move_desc.get(mv2, "")) + "\n(Tap the move again to use it.)", 21, Color(0.9, 0.9, 1.0))
+	d.anchor_left = 0.03; d.anchor_right = 0.97; d.anchor_top = 0.44; d.anchor_bottom = 0.97
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card.add_child(d)
+
+func _leave_moves() -> void:
+	move_card.visible = false
+	player_hud.panel.visible = true
+	buttons.visible = true
+	_menu()
+
+func _lbl(t: String, size: int, col: Color) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return l
 
 ## BAG: Medicine and Poké Balls pockets.
 func _bag(pocket := "med") -> void:
@@ -417,90 +554,229 @@ const EFFECT_NAMES := {"reflect_turns": "Reflect", "light_screen_turns": "Light 
 	"locked_turns": "Locked into its move", "syrup_turns": "Syrup Bomb", "bide_turns": "Biding"}
 static var move_desc := {}
 
-func _info(tab := "field") -> void:
-	if move_desc.is_empty() and FileAccess.file_exists("res://data/move_desc.json"):
-		move_desc = JSON.parse_string(FileAccess.get_file_as_string("res://data/move_desc.json"))
-	_open_popup("BATTLE INFO")
-	_tab("Field", tab == "field", _info.bind("field"))
-	if not safari: _tab("Moves", tab == "moves", _info.bind("moves"))
-	if tab == "moves":
-		var pp: Dictionary = lead.get("pp", {}) if typeof(lead.get("pp")) == TYPE_DICTIONARY else {}
-		for mv in lead.moves:
-			var m := PokemonData.move_info(String(mv))
-			var bits := [String(m.get("type", "?")), String(m.get("category", "")).capitalize()]
-			if int(m.get("power", 0)) > 1: bits.append("Power %d" % int(m.power))
-			bits.append("Accuracy %s" % (str(int(m.accuracy)) + "%" if int(m.get("accuracy", 0)) > 0 else "—"))
-			if pp.has(mv): bits.append("PP %d/%d" % [int(pp[mv]), int(m.get("pp", 0))])
-			_text_row(String(mv).replace("_", " ").capitalize() + "    " + "  ·  ".join(bits),
-				String(move_desc.get(String(mv), "")), TYPE_COL.get(String(m.get("type", "")).to_upper(), Color(0.5, 0.5, 0.55)))
-		return
+const EFFECT_DESC := {"Reflect": "Halves damage from physical moves.", "Light Screen": "Halves damage from special moves.",
+	"Aurora Veil": "Halves damage from physical and special moves.", "Safeguard": "Protects from status conditions.",
+	"Mist": "Stats can't be lowered by the foe.", "Taunted": "Can only use damaging moves.", "Encore": "Must repeat its last move.",
+	"A move is disabled": "One of its moves can't be used.", "Confused": "May hurt itself instead of attacking.",
+	"Trapped": "Can't escape and takes damage each turn.", "Drowsy": "Will fall asleep at the end of next turn.",
+	"Wish": "Will restore HP soon.", "Future Sight": "A psychic attack will strike soon.", "Destiny Bond": "If it faints, the attacker faints too.",
+	"Locked into its move": "Keeps using the same move, then gets confused.", "Syrup Bomb": "Speed drops each turn.",
+	"Biding": "Storing energy to strike back.", "Leech Seed": "Loses HP each turn to the seeder.", "Substitute": "A decoy takes the hits.",
+	"Focus Energy": "Critical hits are more likely.", "Cursed": "Loses 1/4 of its HP each turn.", "Nightmare": "Loses HP each turn while asleep.",
+	"In love": "Often too infatuated to attack.", "Salt Cure": "Loses HP each turn.", "Tar Shot": "Fire moves hit it harder.",
+	"Charged": "Its next Electric move is stronger.", "Flash Fire": "Its Fire moves are stronger.", "Laser Focus": "Its next hit will be critical.",
+	"Can't escape": "It can't flee or switch out.", "Octolocked": "Can't escape; Defense and Sp. Def drop each turn.",
+	"Identified": "Ghost immunities are ignored.", "Locked on": "Its next move will surely hit.",
+	"BURN": "Loses HP each turn; physical moves are weaker.", "POISON": "Loses HP each turn.", "TOXIC": "Loses more HP every turn.",
+	"PARALYSIS": "Speed is halved and it may not be able to move.", "SLEEP": "Can't move until it wakes up.", "FREEZE": "Can't move until it thaws."}
+
+## The Champions-style status screen (side tab): one Pokémon at a time
+## (tabs at the top swap yours and the foe) with HP, types, ability and
+## item, stat changes as pips with the multiplier; on the right every
+## active status and effect, field ones included, with turns left.
+func _status_screen(foe: bool, pick := 0) -> void:
+	if busy: return
+	status_mine = not foe
+	if safari: status_mine = false
+	status_pick = pick
+	for c in status_root.get_children(): c.queue_free()
+	status_root.visible = true
+	side_tab.visible = false
+	quick.visible = false
+	for n in [msg_panel, buttons, text, back_btn]: n.visible = false
+	var pk: Dictionary = lead if status_mine else wild
+	var dim := ColorRect.new()
+	dim.color = Color(0.03, 0.02, 0.1, 0.45)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	status_root.add_child(dim)
+	# Tabs: yours (purple) and the foe (red).
+	for k in 2:
+		if k == 0 and safari: continue
+		var mine := k == 0
+		var p2: Dictionary = lead if mine else wild
+		var on := mine == status_mine
+		var tb := Button.new()
+		tb.anchor_left = 0.25 + k * 0.25; tb.anchor_right = tb.anchor_left + 0.25; tb.anchor_top = 0.015; tb.anchor_bottom = 0.12
+		var base := CH_PILL if mine else CH_FOE
+		var sb := _sb(base if on else base.darkened(0.45), CH_LIME if on else base.darkened(0.2), 3, 18)
+		for st in ["normal", "hover", "pressed", "focus"]: tb.add_theme_stylebox_override(st, sb)
+		tb.pressed.connect(_status_screen.bind(not mine))
+		status_root.add_child(tb)
+		var ic := TextureRect.new()
+		ic.texture = _cropped(front(p2.species))
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.set_anchors_preset(Control.PRESET_FULL_RECT)
+		ic.offset_top = 6; ic.offset_bottom = -6
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tb.add_child(ic)
+	var frame := Panel.new()
+	frame.add_theme_stylebox_override("panel", _sb(CH_BG, CH_PILL.darkened(0.2), 3, 18))
+	frame.anchor_left = 0.03; frame.anchor_right = 0.97; frame.anchor_top = 0.14; frame.anchor_bottom = 0.86
+	status_root.add_child(frame)
+	# Left: the card.
+	var card := Panel.new()
+	card.add_theme_stylebox_override("panel", _sb(CH_ROW, CH_ROW, 0, 12))
+	card.anchor_left = 0.2; card.anchor_right = 0.47; card.anchor_top = 0.04; card.anchor_bottom = 0.4
+	frame.add_child(card)
+	var art := TextureRect.new()
+	art.texture = _cropped(front(pk.species))
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.anchor_left = 0.01; art.anchor_right = 0.19; art.anchor_top = 0.06; art.anchor_bottom = 0.38
+	frame.add_child(art)
+	var nm := _lbl(_name(pk) + "   Lv%d" % int(pk.level), 26, Color.WHITE)
+	nm.position = Vector2(14, 6)
+	card.add_child(nm)
+	var bar := _hp_bar(Vector2(0, 18))
+	bar.anchor_right = 0.55; bar.offset_left = 14; bar.offset_top = 46; bar.offset_bottom = 64
+	card.add_child(bar)
+	_set_bar(bar, float(pk.hp) / maxf(1.0, float(pk.max_hp)))
+	var hp := _lbl(("%d/%d" % [pk.hp, pk.max_hp]) if status_mine else ("%d%%" % ceili(100.0 * pk.hp / maxf(1.0, float(pk.max_hp)))), 22, Color.WHITE)
+	hp.anchor_left = 0.58; hp.anchor_right = 0.97; hp.offset_top = 40
+	hp.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	card.add_child(hp)
+	var types := BattleEngine._battle_types(pk)
+	for k in types.size():
+		var ty := String(types[k]).to_upper()
+		var c: Color = TYPE_COL.get(ty, Color.GRAY)
+		var chip := Panel.new()
+		chip.add_theme_stylebox_override("panel", _sb(c, c.lightened(0.3), 2, 8))
+		chip.anchor_left = 0.05 + k * 0.47; chip.anchor_right = chip.anchor_left + 0.43; chip.offset_top = 76; chip.offset_bottom = 106
+		card.add_child(chip)
+		var tl := _lbl(ty, 18, Color.WHITE)
+		tl.set_anchors_preset(Control.PRESET_FULL_RECT); tl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; tl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		chip.add_child(tl)
+	var abil := String(pk.get("ability", ""))
+	if abil != "":
+		var ab := _lbl("Ability   " + abil.capitalize(), 20, Color.WHITE)
+		ab.position = Vector2(16, 114)
+		card.add_child(ab)
+	var it := String(pk.get("held_item", ""))
+	var il := _lbl("Item   " + (it.capitalize() if it != "" else "None"), 20, Color.WHITE)
+	il.position = Vector2(16, 142 if abil != "" else 118)
+	card.add_child(il)
+	# Left: stat changes.
+	var stages: Dictionary = pk.get("stages", {}) if typeof(pk.get("stages")) == TYPE_DICTIONARY else {}
+	var rows := [["Attack", "attack"], ["Defense", "defense"], ["Sp. Atk", "sp_attack"], ["Sp. Def", "sp_defense"], ["Speed", "speed"], ["", ""], ["Accuracy", "accuracy"], ["Evasiveness", "evasion"]]
+	var y := 0.44
+	for r in rows:
+		if r[0] == "":
+			y += 0.025
+			continue
+		var row := Panel.new()
+		row.add_theme_stylebox_override("panel", _sb(CH_ROW, CH_ROW, 0, 6))
+		row.anchor_left = 0.02; row.anchor_right = 0.47; row.anchor_top = y; row.anchor_bottom = y + 0.064
+		frame.add_child(row)
+		var v := int(stages.get(r[1], 0))
+		var l := _lbl(r[0], 21, Color.WHITE)
+		l.position = Vector2(14, 3)
+		row.add_child(l)
+		var pips := ""
+		for k in 6: pips += ("▲" if v > k else ("▼" if -v > k else "•")) + " "
+		var pl := _lbl(pips, 20, Color(0.4, 0.95, 0.75) if v > 0 else (Color(1.0, 0.4, 0.45) if v < 0 else Color(0.75, 0.75, 0.9)))
+		pl.anchor_left = 0.36; pl.offset_top = 3
+		row.add_child(pl)
+		var acc: bool = r[1] in ["accuracy", "evasion"]
+		var mult := (3.0 + maxi(v, 0)) / (3.0 - mini(v, 0)) if acc else (2.0 + maxi(v, 0)) / (2.0 - mini(v, 0))
+		var ml := _lbl("×%.1f" % mult if mult >= 1.0 else "×%.2f" % mult, 20, Color(0.55, 0.95, 1.0) if v != 0 else Color.WHITE)
+		ml.anchor_left = 1.0; ml.anchor_right = 1.0; ml.offset_left = -100; ml.offset_right = -14; ml.offset_top = 3
+		ml.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		row.add_child(ml)
+		y += 0.07
+	# Right: active statuses and effects, with turns left.
+	var hd := Panel.new()
+	hd.add_theme_stylebox_override("panel", _sb(CH_PILL, CH_PILL, 0, 16))
+	hd.anchor_left = 0.5; hd.anchor_right = 0.97; hd.anchor_top = 0.04; hd.anchor_bottom = 0.12
+	frame.add_child(hd)
+	var hl := _lbl("Active Statuses & Effects", 22, Color.WHITE)
+	hl.set_anchors_preset(Control.PRESET_FULL_RECT); hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; hl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hd.add_child(hl)
+	var fx := _effects(pk)
+	var list := Panel.new()
+	list.add_theme_stylebox_override("panel", _sb(Color(0.13, 0.1, 0.32, 0.8), Color(0, 0, 0, 0), 0, 10))
+	list.anchor_left = 0.5; list.anchor_right = 0.97; list.anchor_top = 0.14; list.anchor_bottom = 0.66
+	frame.add_child(list)
+	if fx.is_empty():
+		var none := _lbl("None", 24, Color.WHITE)
+		none.set_anchors_preset(Control.PRESET_FULL_RECT); none.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER; none.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		list.add_child(none)
+	status_pick = clampi(status_pick, 0, maxi(0, fx.size() - 1))
+	for k in mini(fx.size(), 6):
+		var e: Array = fx[k]
+		var on := k == status_pick
+		var rb := Button.new()
+		var sb := _sb(CH_LIME if on else CH_ROW, CH_LIME if on else CH_ROW, 0, 8)
+		for st in ["normal", "hover", "pressed", "focus"]: rb.add_theme_stylebox_override(st, sb)
+		rb.anchor_left = 0.02; rb.anchor_right = 0.98; rb.anchor_top = 0.03 + k * 0.16; rb.anchor_bottom = rb.anchor_top + 0.14
+		rb.pressed.connect(_status_screen.bind(not status_mine, k))
+		list.add_child(rb)
+		var dark := Color(0.12, 0.1, 0.25) if on else Color.WHITE
+		var el := _lbl(String(e[0]), 22, dark)
+		el.position = Vector2(16, 4)
+		rb.add_child(el)
+		if String(e[1]) != "":
+			var tlab := _lbl("◷  " + String(e[1]), 21, dark)
+			tlab.anchor_left = 1.0; tlab.anchor_right = 1.0; tlab.offset_left = -190; tlab.offset_right = -16; tlab.offset_top = 4
+			tlab.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			rb.add_child(tlab)
+	var desc := _lbl(String(fx[status_pick][2]) if not fx.is_empty() else "", 21, Color(0.92, 0.92, 1.0))
+	desc.anchor_left = 0.51; desc.anchor_right = 0.96; desc.anchor_top = 0.7; desc.anchor_bottom = 0.97
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	frame.add_child(desc)
+	var line := ColorRect.new()
+	line.color = Color(1, 1, 1, 0.35)
+	line.anchor_left = 0.5; line.anchor_right = 0.97; line.anchor_top = 0.68; line.anchor_bottom = 0.68; line.offset_bottom = 2
+	frame.add_child(line)
+	var back := _make_btn("BACK", CH_PILL, _close_status, true, 24)
+	back.anchor_left = 0.78; back.anchor_right = 0.97; back.anchor_top = 0.875; back.anchor_bottom = 0.965
+	status_root.add_child(back)
+
+func _close_status() -> void:
+	status_root.visible = false
+	side_tab.visible = true
+	msg_panel.visible = true
+	buttons.visible = true
+	_place_buttons(false)
+	_quick_refresh()
+
+## Everything active for one Pokémon: [name, turns text, description].
+func _effects(pk: Dictionary) -> Array:
+	var out := []
 	var w := String(field.get("weather", ""))
-	var wn: String = {"RAIN": "Rain", "SUN": "Harsh sunlight", "SANDSTORM": "Sandstorm", "HAIL": "Hail", "SNOW": "Snow"}.get(w, "Clear")
-	var wt := int(field.get("weather_turns", 0))
-	var wdesc: String = {"RAIN": "Water moves +50%, Fire moves -50%. Thunder never misses.",
-		"SUN": "Fire moves +50%, Water moves -50%. Solar Beam needs no charge.",
-		"SANDSTORM": "Hurts all but Rock, Ground and Steel types each turn. Rock types get +50% Sp. Def.",
-		"HAIL": "Hurts all but Ice types each turn.", "SNOW": "Ice types get +50% Defense."}.get(w, "No weather effects.")
-	_text_row("Weather: " + wn + ("" if w == "" else ("  (from the sky)" if wt > 50 else "  (%d turn%s left)" % [wt, "" if wt == 1 else "s"])), wdesc, Color(0.3, 0.5, 0.8))
+	if w != "":
+		var wt := int(field.get("weather_turns", 0))
+		out.append([{"RAIN": "Rain", "SUN": "Harsh sunlight", "SANDSTORM": "Sandstorm", "HAIL": "Hail", "SNOW": "Snow"}.get(w, w.capitalize()),
+			"Sky" if wt > 50 else "%d/5" % wt,
+			{"RAIN": "Boosts Water moves by 50% and weakens Fire moves by 50%. Thunder never misses.",
+			"SUN": "Boosts Fire moves by 50% and weakens Water moves by 50%. Solar Beam needs no charge.",
+			"SANDSTORM": "Hurts all but Rock, Ground and Steel types each turn. Rock types get 50% more Sp. Def.",
+			"HAIL": "Hurts all but Ice types each turn.", "SNOW": "Ice types get 50% more Defense."}.get(w, "")])
 	var tr := String(field.get("terrain", ""))
 	if tr != "":
-		var tt := int(field.get("terrain_turns", 0))
-		var tdesc: String = {"ELECTRIC": "Electric moves +30%.",
-			"GRASSY": "Grass moves +20%; Pokémon heal a little each turn.",
-			"MISTY": "Dragon moves -50%.",
-			"PSYCHIC": "Psychic moves +30%."}.get(tr, "")
-		_text_row("Terrain: %s  (%d turn%s left)" % [tr.capitalize(), tt, "" if tt == 1 else "s"], tdesc, TYPE_COL.get({"ELECTRIC": "ELECTRIC", "GRASSY": "GRASS", "MISTY": "FAIRY", "PSYCHIC": "PSYCHIC"}[tr], Color.GRAY))
-	else: _text_row("Terrain: None", "", Color(0.4, 0.42, 0.48))
-	var sides := [["Wild " + _name(wild), wild]]
-	if not safari: sides.append(["Your " + _name(lead), lead])
-	for sd in sides:
-		var pk: Dictionary = sd[1]
-		var lines := []
-		var st := String(pk.get("status", ""))
-		if st != "": lines.append("Status: " + st.capitalize())
-		var stages: Dictionary = pk.get("stages", {}) if typeof(pk.get("stages")) == TYPE_DICTIONARY else {}
-		var ch := []
-		for k in STAGE_NAMES:
-			var v := int(stages.get(k, 0))
-			if v != 0: ch.append("%s %s%d" % [STAGE_NAMES[k], "+" if v > 0 else "", v])
-		lines.append("Stats: " + (", ".join(ch) if ch else "no changes"))
-		var vol: Dictionary = pk.get("volatile", {}) if typeof(pk.get("volatile")) == TYPE_DICTIONARY else {}
-		var fx := []
-		for k in EFFECT_NAMES:
-			var n := int(vol.get(k, 0))
-			if n > 0: fx.append("%s (%d turn%s)" % [EFFECT_NAMES[k], n, "" if n == 1 else "s"])
-		var flags := {"leech_seed": "Leech Seed", "substitute_hp": "Substitute", "focus_energy": "Focus Energy",
-			"cursed": "Cursed", "nightmare": "Nightmare", "attract": "In love", "salt_cure": "Salt Cure",
-			"tar_shot": "Tar Shot", "charged": "Charged", "flash_fire": "Flash Fire", "laser_focus": "Laser Focus",
-			"mean_look": "Can't escape", "octolock": "Octolocked", "foresight": "Identified", "lock_on": "Locked on"}
-		for k in flags:
-			if vol.get(k) and not (typeof(vol[k]) in [TYPE_INT, TYPE_FLOAT] and float(vol[k]) <= 0.0): fx.append(flags[k])
-		if int(vol.get("perish_count", 0)) > 0: fx.append("Perish count %d" % int(vol.perish_count))
-		if fx: lines.append("Effects: " + ", ".join(fx))
-		_text_row(String(sd[0]) + "  Lv%d   HP %d/%d" % [pk.level, pk.hp, pk.max_hp], "\n".join(lines), Color(0.3, 0.6, 0.4) if pk == lead else Color(0.7, 0.35, 0.3))
-
-## A list entry with a coloured title and wrapped text under it.
-func _text_row(title: String, body: String, col: Color) -> void:
-	var pc := PanelContainer.new()
-	var sb := _sb(Color(0.18, 0.21, 0.29), col, 0, 12)
-	sb.border_width_left = 8
-	sb.set_content_margin_all(12)
-	pc.add_theme_stylebox_override("panel", sb)
-	pop_list.add_child(pc)
-	var vb := VBoxContainer.new()
-	pc.add_child(vb)
-	var t := Label.new()
-	t.text = title
-	t.add_theme_font_size_override("font_size", 24)
-	t.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(t)
-	if body != "":
-		var b := Label.new()
-		b.text = body
-		b.add_theme_font_size_override("font_size", 21)
-		b.add_theme_color_override("font_color", Color(0.82, 0.85, 0.92))
-		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		vb.add_child(b)
+		out.append([tr.capitalize() + " Terrain", "%d/5" % int(field.get("terrain_turns", 0)),
+			{"ELECTRIC": "Boosts Electric moves by 30%.", "GRASSY": "Boosts Grass moves by 20%; Pokémon heal a little each turn.",
+			"MISTY": "Weakens Dragon moves by 50%.", "PSYCHIC": "Boosts Psychic moves by 30%."}.get(tr, "")])
+	var st := String(pk.get("status", ""))
+	if st != "": out.append([{"BURN": "Burned", "POISON": "Poisoned", "TOXIC": "Badly poisoned", "PARALYSIS": "Paralyzed", "SLEEP": "Asleep", "FREEZE": "Frozen"}.get(st, st.capitalize()), "", EFFECT_DESC.get(st, "")])
+	var vol: Dictionary = pk.get("volatile", {}) if typeof(pk.get("volatile")) == TYPE_DICTIONARY else {}
+	for k in EFFECT_NAMES:
+		var n := int(vol.get(k, 0))
+		if n > 0:
+			var nm: String = EFFECT_NAMES[k]
+			out.append([nm, "%d turn%s" % [n, "" if n == 1 else "s"], EFFECT_DESC.get(nm, "")])
+	var flags := {"leech_seed": "Leech Seed", "substitute_hp": "Substitute", "focus_energy": "Focus Energy",
+		"cursed": "Cursed", "nightmare": "Nightmare", "attract": "In love", "salt_cure": "Salt Cure",
+		"tar_shot": "Tar Shot", "charged": "Charged", "flash_fire": "Flash Fire", "laser_focus": "Laser Focus",
+		"mean_look": "Can't escape", "octolock": "Octolocked", "foresight": "Identified", "lock_on": "Locked on"}
+	for k in flags:
+		if vol.get(k) and not (typeof(vol[k]) in [TYPE_INT, TYPE_FLOAT] and float(vol[k]) <= 0.0):
+			out.append([flags[k], "", EFFECT_DESC.get(flags[k], "")])
+	if int(vol.get("perish_count", 0)) > 0:
+		out.append(["Perish Song", "%d" % int(vol.perish_count), "Faints when the count reaches 0."])
+	return out
 
 ## --- UI parts ---------------------------------------------------------
 
@@ -782,6 +1058,13 @@ func _pause(s: String) -> void:
 
 func _fight(mv: String) -> void:
 	busy = true
+	move_card.visible = false
+	side_tab.visible = true
+	msg_panel.visible = true
+	player_hud.panel.visible = true
+	buttons.visible = true
+	_place_buttons(false)
+	_clear_buttons()
 	var ai := BattleEngine.choose_ai_action(wild, [lead], [], {}, rng)
 	var enemy_move: String = ai.get("move", "TACKLE")
 	var first := BattleEngine.player_moves_first(lead, mv, wild, enemy_move, rng)

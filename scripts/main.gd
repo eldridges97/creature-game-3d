@@ -1609,11 +1609,12 @@ func _shot_run() -> void:
 					"bag": battle._bag()
 					"balls": battle._bag("balls")
 					"team": battle._team()
-					"info", "moveinfo":
+					"info", "moveinfo", "foeinfo":
 						battle.field = {"weather": "RAIN", "weather_turns": 3, "terrain": "GRASSY", "terrain_turns": 4}
 						battle.lead.stages.attack = 2; battle.wild.stages.speed = -1
 						battle.wild.volatile["confuse_turns"] = 2; battle.lead.volatile["reflect_turns"] = 4
-						battle._info("moves" if bm == "moveinfo" else "field")
+						if bm == "moveinfo": battle._moves()
+						else: battle._status_screen(bm == "foeinfo")
 				for f in 20: await get_tree().process_frame
 			var cs := OS.get_environment("PW3D_CAMSHOT").split(":")
 			if cs[0] != "":
