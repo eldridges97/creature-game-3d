@@ -19,6 +19,7 @@ var main: Node
 var roofs := Node3D.new()
 var cells := {}         # Vector2i -> piece name
 var mats := {}
+var walls := {}        # Vector2i -> wall meshes (faded when they hide you inside)
 
 func _ready() -> void:
 	add_child(roofs)
@@ -57,12 +58,12 @@ func place(name: String, at: Vector3) -> bool:
 	var tex := "res://assets/house/%s_%s.png" % [style, piece.to_lower()]
 	match piece:
 		"WALL", "WINDOW":
-			_box(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 1), _mat("res://assets/house/house_window1.png" if piece == "WINDOW" else tex), self)
+			walls[cell] = [_box(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 1), _mat("res://assets/house/house_window1.png" if piece == "WINDOW" else tex), self)]
 			_solid(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 1))
 		"DOOR":
 			# A door in its frame: walk through.
-			_box(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 0.15), _mat(tex), self)
-			_box(c + Vector3(0, WALL_H - 0.2, 0), Vector3(1, 0.4, 1), _mat("res://assets/house/%s_wall.png" % style), self)
+			walls[cell] = [_box(c + Vector3(0, WALL_H * 0.5, 0), Vector3(1, WALL_H, 0.15), _mat(tex), self),
+				_box(c + Vector3(0, WALL_H - 0.2, 0), Vector3(1, 0.4, 1), _mat("res://assets/house/%s_wall.png" % style), self)]
 		"ROOF":
 			_box(c + Vector3(0, WALL_H + 0.2, 0), Vector3(1.02, 0.4, 1.02), _mat("res://assets/house/%s_roof.png" % style), roofs)
 		_:
@@ -136,12 +137,13 @@ static func capped(mi: MeshInstance3D, m: Material, roof := false) -> void:
 		cap.roughness = 1.0
 	mi.set_surface_override_material(1, m if roof else cap)
 
-func _box(at: Vector3, size: Vector3, m: Material, parent: Node3D) -> void:
+func _box(at: Vector3, size: Vector3, m: Material, parent: Node3D) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = cube(size)
 	capped(mi, m, parent == roofs)
 	mi.position = at
 	parent.add_child(mi)
+	return mi
 
 func _solid(at: Vector3, size: Vector3) -> void:
 	var body := StaticBody3D.new()
@@ -161,3 +163,14 @@ func _process(_d: float) -> void:
 		var k := Vector2i(floori(p.x), floori(p.z) + dz)
 		if cells.has(k) and String(cells[k]).ends_with("ROOF"): inside = true
 	roofs.visible = not inside
+	# Inside, walls between you and the camera go see-through too.
+	var to_cam := Vector3.ZERO
+	if inside and main.camera != null:
+		to_cam = main.camera.global_position - p
+		to_cam.y = 0.0
+		to_cam = to_cam.normalized()
+	for k in walls:
+		var d := Vector3(k.x + 0.5 - p.x, 0.0, k.y + 0.5 - p.z)
+		var fade := inside and d.length() < 6.0 and d.dot(to_cam) > 0.25
+		for mi in walls[k]:
+			if is_instance_valid(mi): mi.visible = not fade

@@ -1894,6 +1894,19 @@ func _shot_run() -> void:
 		camera.global_position = cam_focus + cam_off()
 		for f in 10: await get_tree().process_frame
 		get_viewport().get_texture().get_image().save_png(prefix + "_house.png")
+		var was := player.global_position
+		player.global_position = Vector3(house_at.x, ground_y(house_at.x, house_at.z) + 0.1, house_at.z)
+		cam_focus = player.global_position
+		camera.global_position = cam_focus + cam_off()
+		for f in 10: await get_tree().process_frame
+		var faded := 0
+		for k in survival.houses.walls:
+			for mi in survival.houses.walls[k]:
+				if not mi.visible: faded += 1
+		print("TEST house inside roofs ", survival.houses.roofs.visible, " faded walls ", faded)
+		get_viewport().get_texture().get_image().save_png(prefix + "_house_in.png")
+		player.global_position = was
+		cam_focus = was
 		var legends := 0
 		for n in 3000:
 			if features.legend_for(player.global_position.x, player.global_position.z) != "": legends += 1
