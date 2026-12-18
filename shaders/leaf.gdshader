@@ -67,7 +67,7 @@ void fragment() {
 	vec3 cl = vor(px / 3.5);
 	// Clump id from the 3D spot (half-metre cells): leaf drop and specks.
 	float clump = h31(floor(lp * 2.0) + floor(base));
-	int si = vseason < 0.5 ? 0 : (vseason < 1.5 ? 1 : (vseason < 2.5 ? 2 : (deciduous ? 0 : 1)));
+	int si = vseason < 0.5 ? 0 : (vseason < 1.5 ? 1 : (vseason < 2.5 ? 2 : (deciduous ? 0 : (evergreen_snow ? 1 : 2))));   // winter: grass and shrubs go to straw under snow
 	if (deciduous) {
 		// Late autumn: clumps fall one by one; winter bare; buds come back
 		// clump by clump at winter's end, in spring green.

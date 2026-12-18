@@ -112,10 +112,10 @@ func act() -> void:
 	elif got.contains("tree") or got.contains("palm") or got.begins_with("bamboo") or got.contains("stump"):
 		give("LOG", 1 if got.begins_with("bamboo") or got.contains("stump") else 2)
 		if rng.randf() < 0.35 and not got.contains("palm") and not got.contains("dead"): give(CraftingData.APRICORNS[rng.randi() % 7])
-	elif got in ["bush2_color", "bush_savanna1"]:
+	elif got in ["bush2_color", "bush_savanna1", "plant3d_berrybush", "plant3d_azalea"]:
 		give("GRASS")
 		if rng.randf() < 0.5: give(CraftingData.APRICORNS[rng.randi() % 7])
-	elif got in ["tall_tuft", "reed_flower1", "swamp_cattail1"]:
+	elif got in ["tall_tuft", "reed_flower1", "swamp_cattail1", "plant3d_fern"]:
 		give("GRASS")
 	elif got.contains("flower") or got.begins_with("petals"):
 		give("FLOWERS")
