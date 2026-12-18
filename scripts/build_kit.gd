@@ -178,6 +178,9 @@ const P := {
 	"terracotta": [Color(0.42, 0.17, 0.1), Color(0.6, 0.27, 0.15), Color(0.74, 0.38, 0.22), Color(0.84, 0.5, 0.32)],
 	"whitewash": [Color(0.55, 0.55, 0.5), Color(0.72, 0.72, 0.66), Color(0.84, 0.84, 0.78), Color(0.93, 0.93, 0.88)],
 	"sandstone": [Color(0.52, 0.42, 0.26), Color(0.7, 0.58, 0.38), Color(0.82, 0.71, 0.5), Color(0.9, 0.82, 0.62)],
+	"redstone": [Color(0.42, 0.22, 0.15), Color(0.6, 0.34, 0.23), Color(0.74, 0.46, 0.32), Color(0.84, 0.58, 0.42)],
+	"bluestone": [Color(0.26, 0.3, 0.36), Color(0.4, 0.45, 0.52), Color(0.54, 0.6, 0.67), Color(0.68, 0.74, 0.8)],
+	"palestone": [Color(0.46, 0.45, 0.42), Color(0.62, 0.61, 0.57), Color(0.76, 0.75, 0.7), Color(0.87, 0.86, 0.81)],
 	"basalt": [Color(0.1, 0.1, 0.11), Color(0.17, 0.17, 0.19), Color(0.25, 0.25, 0.27), Color(0.33, 0.33, 0.35)],
 	"junglestone": [Color(0.24, 0.27, 0.22), Color(0.36, 0.4, 0.33), Color(0.47, 0.51, 0.42), Color(0.57, 0.61, 0.5)],
 	"sand": [Color(0.62, 0.52, 0.34), Color(0.76, 0.66, 0.46), Color(0.86, 0.77, 0.57), Color(0.92, 0.85, 0.67)],
@@ -820,9 +823,14 @@ const RUIN := {
 	"volcanic": {"stone": "basalt", "moss": 0.0, "ground": "ash", "base": "ash", "cols": true},
 }
 
+## Stone choices per biome (one picked per ruin).
+const RUIN_STONES := {"temperate": ["warmstone", "stone", "palestone"], "desert": ["sandstone", "redstone", "sandstone"],
+	"snow": ["stone", "bluestone", "palestone"], "jungle": ["junglestone", "warmstone", "junglestone"], "volcanic": ["basalt", "ash", "redstone"]}
+
 ## A ruin: a few rooms of broken wall, maybe columns and a stepped base.
-func ruin(r: Node3D, biome: String, rooms: int) -> float:
-	var sty: Dictionary = RUIN[biome]
+func ruin(r: Node3D, biome: String, rooms: int, stone := "") -> float:
+	var sty: Dictionary = RUIN[biome].duplicate()
+	if stone != "": sty.stone = stone
 	var st: String = sty.stone
 	var span := 4.0 + rooms * 3.0
 	base_dirt(decor if decor != null else r, Vector2(span * 0.6 + 1.0, span * 0.45 + 1.0), sty.base)
@@ -1425,10 +1433,10 @@ func manor_game(style: String, size: int, layout: String) -> Dictionary:
 		"statue": Vector3(0, 0.06, -D * 0.5 + 1.6), "shelves": fx, "sh": sh}
 
 ## Ruin for the game: walls (solid) and decor apart.
-func ruin_game(biome: String, rooms: int) -> Dictionary:
+func ruin_game(biome: String, rooms: int, stone := "") -> Dictionary:
 	var r := Node3D.new(); var dec := Node3D.new()
 	decor = dec
-	var span := ruin(r, biome, rooms)
+	var span := ruin(r, biome, rooms, stone)
 	decor = null
 	return {"solid": r, "decor": dec, "span": 4.0 + rooms * 3.0, "scale": span}
 

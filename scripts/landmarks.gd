@@ -54,9 +54,9 @@ func _body(at: Vector3, size: Vector3) -> void:
 	body.add_child(cs)
 	root.add_child(body)
 
-func _sprite(name: String, at: Vector3, solid := false) -> void:
+func _sprite(name: String, at: Vector3, solid := false, stone := "") -> void:
 	# 3D model where there is one (all of them now); the sprite otherwise.
-	var m3 := Landmarks3D.mesh(name, rng.randi() % 2)
+	var m3 := Landmarks3D.mesh(name, rng.randi() % 2, stone)
 	if m3 != null:
 		var mi3 := MeshInstance3D.new()
 		mi3.mesh = m3
@@ -147,8 +147,10 @@ func _ruins(gen: IslandGen, c: Vector2i) -> void:
 	kit.fresh = false
 	kit.indoor = false
 	var rooms: int = plan[1]
+	var stones: Array = BuildKit.RUIN_STONES[plan[0]]
+	var stone: String = stones[kit.rng.randi() % stones.size()]
 	if rooms > 0:
-		var d: Dictionary = kit.ruin_game(plan[0], rooms)
+		var d: Dictionary = kit.ruin_game(plan[0], rooms, stone)
 		var span: float = d.span
 		var back := Vector3(0, 0, -(span * 0.4 + 6.0))
 		_baked(d.solid, at + back, root)
@@ -163,11 +165,11 @@ func _ruins(gen: IslandGen, c: Vector2i) -> void:
 		var a := TAU * n / 10.0
 		var p := Vector3(c.x + 0.5 + cos(a) * 3.6, y, c.y + 0.5 + sin(a) * 3.6)
 		if rooms > 0 and sin(a) < -0.5: continue   # open toward the rooms
-		_sprite("ruins1_pillar1_broken" if rng.randf() < 0.35 else "ruins1_pillar1", p, true)
+		_sprite("ruins1_pillar1_broken" if rng.randf() < 0.35 else "ruins1_pillar1", p, true, stone)
 	portal = Vector3(c.x + 0.5, y, c.y + 0.5)
 	# The portal: a ring of carved stones round a glowing pool of letters.
 	var pr := Node3D.new()
-	var stn := kit.mat(BuildKit.RUIN[plan[0]].stone, 1, Vector3.UP, 0.2)
+	var stn := kit.mat(stone, 1, Vector3.UP, 0.2)
 	for k in 10:
 		var a2 := TAU * k / 10.0
 		kit.box(pr, Vector3(cos(a2) * 0.95, 0.06, sin(a2) * 0.95), Vector3(0.42, 0.12, 0.3), stn, Vector3(0, -rad_to_deg(a2) + 90.0, 0))
@@ -181,7 +183,7 @@ func _ruins(gen: IslandGen, c: Vector2i) -> void:
 	gl.light_energy = 0.8
 	gl.position = Vector3(c.x + 0.5, y + 0.8, c.y + 0.5)
 	root.add_child(gl)
-	_sprite("ruins_statue1", Vector3(c.x + 0.5, y, c.y - 2.4), true)
+	_sprite("ruins_statue1", Vector3(c.x + 0.5, y, c.y - 2.4), true, stone)
 
 ## Where the player is, for spawns and music: "mansion", "ruins" or "".
 func area(p: Vector3) -> String:

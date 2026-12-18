@@ -75,14 +75,14 @@ static func _rng(key: String) -> RandomNumberGenerator:
 	return r
 
 ## Mesh for an old sprite name, or null.
-static func mesh(name: String, v := 0) -> ArrayMesh:
-	var key := "%s:%d" % [name, v]
+static func mesh(name: String, v := 0, stone := "") -> ArrayMesh:
+	var key := "%s:%d:%s" % [name, v, stone]
 	if _meshes.has(key): return _meshes[key]
 	var m: ArrayMesh = null
 	match name:
-		"ruins1_pillar1": m = _pillar(v, false)
-		"ruins1_pillar1_broken": m = _pillar(v, true)
-		"ruins_statue1": m = _ruins_statue()
+		"ruins1_pillar1": m = _pillar(v, false, stone)
+		"ruins1_pillar1_broken": m = _pillar(v, true, stone)
+		"ruins_statue1": m = _ruins_statue(stone)
 		"pkmnmansion_statue1": m = _mansion_statue()
 		"pkmnmansion_shelf1": m = _shelf(v)
 		"cave_ladder1": m = _ladder()
@@ -91,8 +91,22 @@ static func mesh(name: String, v := 0) -> ArrayMesh:
 
 ## Sandstone column: plinth, fluted shaft in drums, capital. Broken: a
 ## jagged stump and a fallen drum at its foot.
-static func _pillar(v: int, broken: bool) -> ArrayMesh:
-	var r := _rng("pillar%d%s" % [v, broken])
+## A ruin's stone (BuildKit palette name), mossy in wet biomes; "" is the
+## old sandstone.
+static func stone_mat(stone: String) -> ShaderMaterial:
+	if stone == "": return sand()
+	var p: Array = BuildKit.P[stone]
+	var mossy := stone in ["junglestone", "warmstone", "palestone"]
+	var sp := [p[0], p[1], p[2], p[3], 1 if stone != "basalt" else 3, p[0] * 0.7]
+	if mossy: sp += [Props3D.MOSS, 0.55 if stone == "junglestone" else 0.75]
+	return _mat("ruin:" + stone, sp)
+
+## Square-cut columns where the stone is hard and dark or cold.
+const SQUARE := ["basalt", "ash", "bluestone", "stone"]
+
+static func _pillar(v: int, broken: bool, stone := "") -> ArrayMesh:
+	var r := _rng("pillar%d%s%s" % [v, broken, stone])
+	var sq := stone in SQUARE
 	var s := _st()
 	_box(s, Vector3(0, 0.15, 0), Vector3(1.25, 0.3, 1.25), Basis(), r, 0.03)
 	_box(s, Vector3(0, 0.38, 0), Vector3(1.05, 0.16, 1.05), Basis(), r, 0.02)
@@ -101,7 +115,8 @@ static func _pillar(v: int, broken: bool) -> ArrayMesh:
 	var drums := 4 if not broken else 2
 	for k in drums:
 		var y1 := minf(y + (top - 0.46) / drums, top)
-		_drum(s, r, Vector3.ZERO, y, y1 - 0.02, 0.4 - k * 0.01, 0.39 - k * 0.01, 16, 0.05, 0.35 if broken and k == drums - 1 else 0.0)
+		if sq: _drum(s, r, Vector3.ZERO, y, y1 - 0.02, 0.5, 0.48, 4, 0.0, 0.35 if broken and k == drums - 1 else 0.0)
+		else: _drum(s, r, Vector3.ZERO, y, y1 - 0.02, 0.4 - k * 0.01, 0.39 - k * 0.01, 16, 0.05, 0.35 if broken and k == drums - 1 else 0.0)
 		y = y1
 	if not broken:
 		_box(s, Vector3(0, top + 0.1, 0), Vector3(0.95, 0.2, 0.95), Basis(), r, 0.02)
@@ -121,11 +136,11 @@ static func _pillar(v: int, broken: bool) -> ArrayMesh:
 			s.set_normal(xf.basis * norms[k])
 			s.add_vertex(xf * verts[k])
 		for k in 3: _ball(s, r, dir.rotated(Vector3.UP, r.randf_range(-1.2, 1.2)) * r.randf_range(0.7, 1.3), r.randf_range(0.1, 0.18), Vector3(1, 0.6, 1))
-	return Props3D._wood_mesh([[s, sand()]])
+	return Props3D._wood_mesh([[s, stone_mat(stone)]])
 
 ## The ruins' statue: a plinth and post holding a great stone eye (an
 ## Unown's), its pupil dark.
-static func _ruins_statue() -> ArrayMesh:
+static func _ruins_statue(stone := "") -> ArrayMesh:
 	var r := _rng("rstatue")
 	var s := _st()
 	var e := _st()
@@ -158,7 +173,7 @@ static func _ruins_statue() -> ArrayMesh:
 	_ball(e, r, c + Vector3(0, 0, 0.12), 0.18, Vector3(1, 1.3, 0.5))
 	# A little stone point on top, like the sprite's crest.
 	_drum(s, r, c + Vector3(0, 0.66, 0), 0.0, 0.3, 0.14, 0.02, 6)
-	return Props3D._wood_mesh([[s, grey()], [e, dark()]])
+	return Props3D._wood_mesh([[s, grey() if stone == "" else stone_mat(stone)], [e, dark()]])
 
 ## The mansion's statue: a small grey stone creature (round body, big head,
 ## ears, curling tail) sitting on a pink plinth.
