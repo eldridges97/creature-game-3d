@@ -187,6 +187,12 @@ const P := {
 	"gold": [Color(0.45, 0.32, 0.08), Color(0.64, 0.48, 0.14), Color(0.8, 0.64, 0.24), Color(0.92, 0.8, 0.42)],
 	"metal": [Color(0.32, 0.36, 0.4), Color(0.5, 0.55, 0.6), Color(0.68, 0.73, 0.78), Color(0.88, 0.92, 0.95)],
 	"leaf": [Color(0.12, 0.26, 0.12), Color(0.2, 0.38, 0.16), Color(0.3, 0.5, 0.2), Color(0.42, 0.62, 0.26)],
+	"cavefloor": [Color(0.13, 0.12, 0.12), Color(0.19, 0.18, 0.17), Color(0.25, 0.24, 0.22), Color(0.3, 0.29, 0.27)],
+	"crystalstone": [Color(0.2, 0.16, 0.26), Color(0.31, 0.25, 0.39), Color(0.42, 0.35, 0.51), Color(0.53, 0.46, 0.62)],
+	"crystal": [Color(0.45, 0.25, 0.6), Color(0.62, 0.4, 0.8), Color(0.78, 0.6, 0.92), Color(0.93, 0.85, 1.0)],
+	"glowcyan": [Color(0.3, 0.75, 0.85), Color(0.45, 0.88, 0.95), Color(0.65, 0.96, 1.0), Color(0.85, 1.0, 1.0)],
+	"glowgold": [Color(0.8, 0.55, 0.15), Color(0.92, 0.7, 0.25), Color(1.0, 0.84, 0.42), Color(1.0, 0.94, 0.65)],
+	"glowpink": [Color(0.8, 0.35, 0.65), Color(0.92, 0.5, 0.8), Color(1.0, 0.7, 0.9), Color(1.0, 0.88, 0.96)],
 	"grass": [Color(0.18, 0.29, 0.13), Color(0.26, 0.4, 0.18), Color(0.34, 0.5, 0.22), Color(0.42, 0.58, 0.27)],
 	"snow": [Color(0.6, 0.66, 0.78), Color(0.78, 0.83, 0.92), Color(0.9, 0.93, 0.98), Color(0.98, 0.99, 1.0)],
 	"ice": [Color(0.45, 0.62, 0.75), Color(0.6, 0.77, 0.87), Color(0.74, 0.87, 0.95), Color(0.88, 0.95, 1.0)],
@@ -1116,6 +1122,89 @@ func f_chimney(r: Node3D, v: int) -> void:
 
 const FURN := ["bed", "table", "stool", "shelf", "dresser", "couch", "vanity", "clock", "plant", "trash", "carpet", "window", "chimney"]
 
+# ---- Regi pedestals: three designs, tinted per cave kind ---------------------
+
+const PED_TINT := {
+	"rock": {"stone": "warmstone", "moss": 0.0, "glow": "glowgold"},
+	"deep": {"stone": "stone", "moss": 0.0, "glow": "glowcyan"},
+	"sea": {"stone": "junglestone", "moss": 0.6, "glow": "glowcyan"},
+	"crystal": {"stone": "crystalstone", "moss": 0.0, "glow": "glowpink", "shards": true},
+}
+
+## The Regi mark: a ring of six dots round one in the middle, raised studs.
+func dots(par: Node3D, c: Vector3, rad: float, m: Material, yaw := 0.0) -> void:
+	var n := Node3D.new(); n.position = c; n.rotation_degrees.y = yaw; par.add_child(n)
+	cyl(n, Vector3.ZERO, rad * 0.32, 0.06, m, Vector3(90, 0, 0), -1.0, 8)
+	for i in 6:
+		var a := TAU * i / 6.0 + PI / 6.0
+		cyl(n, Vector3(cos(a) * rad, sin(a) * rad, 0), rad * 0.22, 0.06, m, Vector3(90, 0, 0), -1.0, 8)
+
+## Braille-like rows of studs round a band.
+func stud_rows(par: Node3D, c: Vector3, w: float, rows: int, m: Material, yaw := 0.0) -> void:
+	var n := Node3D.new(); n.position = c; n.rotation_degrees.y = yaw; par.add_child(n)
+	for rr in rows:
+		var x := -w * 0.5 + 0.08
+		while x < w * 0.5 - 0.08:
+			for k in 2:
+				for q in 3:
+					if rng.randf() < 0.55: cyl(n, Vector3(x + k * 0.07, -rr * 0.28 - q * 0.07, 0), 0.025, 0.04, m, Vector3(90, 0, 0), -1.0, 6)
+			x += 0.24
+
+func shards(par: Node3D, around: float) -> void:
+	for i in 7:
+		var a := rng.randf() * TAU
+		var p := Vector3(cos(a), 0, sin(a)) * around * rng.randf_range(0.9, 1.3)
+		cyl(par, p + Vector3(0, 0.3, 0), 0.0, rng.randf_range(0.4, 0.9), mat("crystal", 6), Vector3(j(25), 0, j(25)), rng.randf_range(0.1, 0.18), 5)
+
+## 1: stepped altar, a stone bowl for the offering, the mark on the front.
+func ped_altar(r: Node3D, t: Dictionary) -> void:
+	var st := mat(t.stone, 6, Vector3.UP, t.moss)
+	var g := mat(t.glow, 6)
+	for i in 3:
+		var w := 2.6 - i * 0.6
+		box(r, Vector3(0, 0.15 + i * 0.3, 0), Vector3(w, 0.3, w * 0.85), st, Vector3(0, j(1.5), 0))
+	box(r, Vector3(0, 1.15, 0), Vector3(0.9, 0.6, 0.75), st)
+	cyl(r, Vector3(0, 1.55, 0), 0.5, 0.22, st, Vector3.ZERO, 0.35, 10)
+	cyl(r, Vector3(0, 1.66, 0), 0.38, 0.02, mat("dark", 6), Vector3.ZERO, -1.0, 10)
+	dots(r, Vector3(0, 1.15, 0.39), 0.16, g)
+	stud_rows(r, Vector3(0, 0.75, 0.73), 1.4, 1, g)
+	# Cracks: a chipped corner and a fallen chunk.
+	lump(r, Vector3(1.35, 0.12, 0.9), 0.2, st)
+	lump(r, Vector3(-1.2, 0.08, -0.7), 0.14, st)
+
+## 2: a drum pedestal with an open stone hand, four standing stones round it.
+func ped_ring(r: Node3D, t: Dictionary) -> void:
+	var st := mat(t.stone, 6, Vector3.UP, t.moss)
+	var g := mat(t.glow, 6)
+	cyl(r, Vector3(0, 0.05, 0), 1.9, 0.1, st, Vector3.ZERO, -1.0, 16)
+	cyl(r, Vector3(0, 0.5, 0), 0.45, 0.9, st, Vector3.ZERO, 0.55, 10)
+	cyl(r, Vector3(0, 1.0, 0), 0.6, 0.12, st, Vector3.ZERO, 0.5, 10)
+	# The hand: palm and three stubby fingers, curled up.
+	box(r, Vector3(0, 1.12, 0), Vector3(0.5, 0.12, 0.45), st)
+	for k in 3: box(r, Vector3(-0.17 + k * 0.17, 1.25, -0.22), Vector3(0.12, 0.3, 0.12), st, Vector3(25, 0, 0))
+	dots(r, Vector3(0, 0.55, 0.5), 0.13, g)
+	for i in 4:
+		var a := TAU * i / 4.0 + PI / 4.0
+		var p := Vector3(cos(a), 0, sin(a)) * 1.6
+		var h := rng.randf_range(1.2, 1.8)
+		var sb := box(r, p + Vector3(0, h * 0.5, 0), Vector3(0.45, h, 0.3), st, Vector3(j(4), -rad_to_deg(a) + 90, j(4)))
+		stud_rows(sb, Vector3(0, h * 0.3, 0.16), 0.4, 2, g)
+
+## 3: a squat arch over a square plinth, the big mark in the arch.
+func ped_arch(r: Node3D, t: Dictionary) -> void:
+	var st := mat(t.stone, 6, Vector3.UP, t.moss)
+	var g := mat(t.glow, 6)
+	box(r, Vector3(0, 0.12, 0), Vector3(3.0, 0.24, 2.0), st)
+	for sx in [-1, 1]:
+		for k in 4: box(r, Vector3(sx * 1.05, 0.45 + k * 0.45, -0.5), Vector3(0.55, 0.43, 0.55), st, Vector3(0, j(3), 0)).set_instance_shader_parameter("tint", rng.randf_range(0.88, 1.08))
+	box(r, Vector3(0, 2.25, -0.5), Vector3(2.8, 0.45, 0.6), st, Vector3(0, 0, j(1.5)))
+	box(r, Vector3(0, 2.6, -0.5), Vector3(1.0, 0.3, 0.5), st)
+	dots(r, Vector3(0, 2.25, -0.19), 0.15, g)
+	box(r, Vector3(0, 0.45, 0.2), Vector3(0.9, 0.45, 0.9), st)
+	box(r, Vector3(0, 0.72, 0.2), Vector3(1.05, 0.1, 1.05), st)
+	stud_rows(r, Vector3(0, 0.5, 0.66), 0.8, 1, g)
+	for i in 3: lump(r, Vector3(rng.randf_range(-1.4, 1.4), 0.1, rng.randf_range(0.5, 1.0)), 0.15, st)
+
 const KINDS := ["abandoned", "wood", "savanna", "tundra", "desert", "lake", "stilt", "snow", "ruin", "mansion"]
 
 func _init() -> void:
@@ -1150,6 +1239,31 @@ func _init() -> void:
 			for f in 4: await process_frame
 			get_root().get_texture().get_image().save_png(OS.get_environment("OUT") + "_%s.png" % k)
 			r.free()
+		quit()
+		return
+	if OS.get_environment("SET") == "pedestal":
+		indoor = true
+		ground.material_override = mat("cavefloor", 7)
+		var n2 := 0
+		for d in ["altar", "ring", "arch"]:
+			for tk in ["rock", "deep", "sea", "crystal"]:
+				rng.seed = hash(d)
+				var r := Node3D.new(); root3.add_child(r)
+				var t: Dictionary = PED_TINT[tk]
+				call("ped_" + d, r, t)
+				if t.has("shards"): shards(r, 2.2)
+				var stack: Array = [r]
+				while not stack.is_empty():
+					var nd: Node = stack.pop_back()
+					stack.append_array(nd.get_children())
+					if nd is MeshInstance3D and not nd.material_override in [mat(t.glow, 6), mat("crystal", 6)]:
+						nd.set_instance_shader_parameter("tint", 0.72 * (nd.get_instance_shader_parameter("tint") if nd.get_instance_shader_parameter("tint") != null else 1.0))
+				var tgt := Vector3(0, 0.9, 0)
+				cam.look_at_from_position(tgt + Vector3(2.2, 4.6, 5.6), tgt)
+				for f in 4: await process_frame
+				get_root().get_texture().get_image().save_png(OS.get_environment("OUT") + "_%02d.png" % n2)
+				n2 += 1
+				r.free()
 		quit()
 		return
 	if OS.get_environment("SET") == "world":
