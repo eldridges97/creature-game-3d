@@ -200,13 +200,17 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 	objects.clear()
 	shapes.clear()
 	for name in spots:
-		if Props3D.ROCKS.has(name) or name.begins_with("boulder:") or name.begins_with("fallen_log_") or name.begins_with("stump_"):
+		if Props3D.ROCKS.has(name) or name.begins_with("boulder:") or name.begins_with("fallen_log_") or name.begins_with("stump_") or Props3D.plant(name, 0) != null:
 			count += _batch3d(parent, name, spots[name], rng, gen)
 			continue
 		var mm := _batch(parent, name, spots[name], rng)
 		for n in spots[name].size(): objects.append([name, spots[name][n], mm, n])
 		count += spots[name].size()
 	for name in flats:
+		if Props3D.plant(name, 0) != null:
+			_batch3d(parent, name, flats[name], rng, gen, false)
+			count += flats[name].size()
+			continue
 		_batch(parent, name, flats[name], rng, true)
 		count += flats[name].size()
 	# Trunks and rocks block the player.
@@ -231,14 +235,14 @@ static func place(gen: IslandGen, parent: Node3D, seed_value: int) -> int:
 ## Rocks and boulders in 3D: three shapes per kind, picked by place;
 ## each still an object (gathered like the sprites). Boulder spot names are
 ## "boulder:<biome>:<shape>:<scale>".
-static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator, gen: IslandGen) -> int:
+static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumberGenerator, gen: IslandGen, gather := true) -> int:
 	# Grouped by shape (from place) and, for rocks, the stone of the ground
 	# they sit on.
 	var groups := {}
 	for p: Vector3 in list:
 		var v := absi(int(p.x * 3.0) * 7 + int(p.z * 3.0) * 13) % 3
 		var b := ""
-		if not name.begins_with("boulder:"):
+		if not name.begins_with("boulder:") and Props3D.ROCKS.has(name):
 			var gi := clampi(int(p.z), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(p.x), 0, IslandGen.SIZE - 1)
 			b = Props3D.biome_of(gen.ground_id[gi])
 		var key := "%d:%s" % [v, b]
@@ -250,7 +254,9 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 		var mesh: Mesh
 		var m: Material = null
 		var sc := 1.0
-		if name.begins_with("fallen_log_"):
+		if Props3D.plant(name, v) != null:
+			mesh = Props3D.plant(name, v)
+		elif name.begins_with("fallen_log_"):
 			mesh = Props3D.log_mesh(name.trim_prefix("fallen_log_"))
 		elif name.begins_with("stump_"):
 			mesh = Props3D.stump_mesh("mossy" if name == "stump_mossy1" else name.trim_prefix("stump_"))
@@ -264,8 +270,9 @@ static func _batch3d(parent: Node3D, name: String, list: Array, rng: RandomNumbe
 			m = Props3D.biome_mat(b) if b != "" else Props3D.rock_mat(name)
 		var xfs: Array = []
 		for p in groups[key]: xfs.append(Props3D.xf(p, sc * rng.randf_range(0.9, 1.1), rng))
-		var mm := Props3D.batch(parent, mesh, m, xfs, sc > 0.8)
-		for n in groups[key].size(): objects.append([name, groups[key][n], mm, n])
+		var mm := Props3D.batch(parent, mesh, m, xfs, sc > 0.8 and Props3D.plant(name, 0) == null)
+		if gather:
+			for n in groups[key].size(): objects.append([name, groups[key][n], mm, n])
 		if name.begins_with("fallen_log_"):
 			# A box the length of the log, turned with it.
 			var body := StaticBody3D.new()

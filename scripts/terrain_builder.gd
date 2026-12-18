@@ -165,6 +165,10 @@ static func river_arrays(gen: IslandGen) -> Array:
 			var sk := clampi(int(pts[p].y), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(pts[p].x), 0, IslandGen.SIZE - 1)
 			if gen.water_kind[sk] == 1 or gen.heights[sk] < 0.0 or s[p] <= 0.02:
 				np = mini(np, p + 3)
+				# A fall off a sea cliff: run on to its foot, or the sheet
+				# down the rock was cut off at the lip.
+				for fr in r.falls:
+					if p >= fr[0] - 1 and p <= fr[1]: np = mini(pts.size(), maxi(np, fr[1] + 2))
 				break
 		# Rows: [position, level, direction, half width, white water, in lake].
 		var fall_of := PackedInt32Array()

@@ -343,17 +343,18 @@ func _mist(f: Array) -> CPUParticles3D:
 	p.color_ramp = ramp
 	var q := QuadMesh.new()
 	q.size = Vector2(1, 1)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.vertex_color_use_as_albedo = true
+	# White puffs, fading by the ramp. A particle with no ramp colour
+	# (black) is skipped: those showed as black dots at the falls' feet.
+	var m := ShaderMaterial.new()
+	var sh := Shader.new()
+	sh.code = "shader_type spatial;\nrender_mode unshaded, blend_mix, depth_draw_never, cull_disabled;\nuniform sampler2D tex;\nvoid vertex() { MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0] * length(MODEL_MATRIX[0].xyz), INV_VIEW_MATRIX[1] * length(MODEL_MATRIX[1].xyz), INV_VIEW_MATRIX[2], MODEL_MATRIX[3]); }\nvoid fragment() { if (COLOR.r < 0.5) discard; ALBEDO = vec3(1.0); ALPHA = texture(tex, UV).a * COLOR.a; }\n"
+	m.shader = sh
 	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
 	for y in 32:
 		for x in 32:
 			var r := Vector2(x - 15.5, y - 15.5).length() / 16.0
 			img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - r, 0.0, 1.0) ** 1.5))
-	m.albedo_texture = ImageTexture.create_from_image(img)
+	m.set_shader_parameter("tex", ImageTexture.create_from_image(img))
 	q.material = m
 	p.mesh = q
 	return p

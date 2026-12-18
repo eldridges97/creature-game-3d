@@ -669,6 +669,30 @@ static func stump_mesh(kind: String) -> ArrayMesh:
 
 # ---------------------------------------------------------------- water plants
 
+## The 3D mesh for a water plant sprite name (take v, 0-2), or null.
+## Corals after the sprites: [kind, colour] for coral1..15.
+const CORALS := [["staghorn", "pink"], ["brain", "pink"], ["staghorn", "orange"], ["staghorn", "purple"], ["fan", "red"],
+	["fan", "yellow"], ["brain", "green"], ["brain", "pink"], ["tube", "blue"], ["pillar", "yellow"], ["table", "purple"],
+	["staghorn", "blue"], ["table", "pink"], ["table", "green"], ["table", "orange"]]
+const WEEDS := [["blue", 0], ["blue", 1], ["green", 2], ["green", 1], ["brown", 1], ["green", 0]]
+static func plant(name: String, v: int) -> Mesh:
+	match name:
+		"lily_flower1": return lily([0, 1, 0][v])
+		"lotus_flower1": return lotus(v)
+		"reed_flower1": return reed(v)
+		"swamp_cattail1": return cattail(v)
+	if name.begins_with("seaweed"):
+		var k := int(name.trim_prefix("seaweed")) - 1
+		if k < 0 or k >= WEEDS.size(): return null
+		# Kelp keeps its kind; tufts and ribbons swap takes.
+		var w: Array = WEEDS[k]
+		return seaweed(w[0], w[1] if w[1] == 2 else [w[1], 1 - w[1], w[1]][v])
+	if name.begins_with("coral"):
+		var k := int(name.trim_prefix("coral")) - 1
+		if k < 0 or k >= CORALS.size(): return null
+		return coral(CORALS[k][0], CORALS[k][1], v)
+	return null
+
 const PAD := [Color(0.12, 0.3, 0.12), Color(0.2, 0.45, 0.17), Color(0.32, 0.6, 0.22), Color(0.48, 0.74, 0.3), 0]
 const PETAL := [Color(0.62, 0.3, 0.45), Color(0.86, 0.5, 0.64), Color(0.96, 0.7, 0.8), Color(1.0, 0.88, 0.92), 0]
 const WHITE_PETAL := [Color(0.7, 0.72, 0.68), Color(0.88, 0.9, 0.86), Color(0.96, 0.97, 0.94), Color(1, 1, 1), 0]
