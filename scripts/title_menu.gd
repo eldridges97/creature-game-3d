@@ -49,6 +49,14 @@ func _ready() -> void:
 	show_page("main")
 	splash = Splash.new()
 	add_child(splash)
+	# Title look check: PW3D_TITLESHOT = png path (page via PW3D_TITLEPAGE).
+	if OS.get_environment("PW3D_TITLESHOT") != "":
+		splash.queue_free()
+		splash = null
+		if OS.get_environment("PW3D_TITLEPAGE") != "": show_page(OS.get_environment("PW3D_TITLEPAGE"))
+		for f in 90: await get_tree().process_frame
+		get_viewport().get_texture().get_image().save_png(OS.get_environment("PW3D_TITLESHOT"))
+		get_tree().quit()
 
 ## The live island is ready: finish the bar, hold a moment, fade the splash.
 func reveal() -> void:
@@ -81,13 +89,7 @@ func _button(text: String, w := 420, h := 74, fs := 32) -> Button:
 
 func _panel(alpha := 0.86) -> PanelContainer:
 	var p := PanelContainer.new()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.1, 0.15, alpha)
-	sb.set_corner_radius_all(14)
-	sb.set_content_margin_all(16)
-	sb.border_color = Color(1, 1, 1, 0.12)
-	sb.set_border_width_all(2)
-	p.add_theme_stylebox_override("panel", sb)
+	p.add_theme_stylebox_override("panel", UIStyle.sb(Color(UIStyle.BG, alpha), UIStyle.PILL.darkened(0.15), 3, 18, 16))
 	return p
 
 func _page(title: String) -> VBoxContainer:

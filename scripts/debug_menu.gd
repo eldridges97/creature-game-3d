@@ -42,7 +42,7 @@ func setup(m: Node) -> void:
 	layer = 8
 	rng.randomize()
 	root = ColorRect.new()
-	(root as ColorRect).color = Color(0.05, 0.07, 0.1, 0.92)
+	(root as ColorRect).color = Color(UIStyle.BG, 0.95)
 	root.anchor_left = 0.18
 	root.anchor_right = 0.82
 	root.anchor_bottom = 1.0
@@ -106,13 +106,10 @@ func _b(g: GridContainer, text: String, cb: Callable, on := false) -> void:
 	b.custom_minimum_size = Vector2(0, 66)
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b.clip_text = true
-	for st in ["normal", "hover", "pressed"]:
-		var box := StyleBoxFlat.new()
-		box.bg_color = Color(0.16, 0.36, 0.2) if on else (Color(0.3, 0.36, 0.48) if st == "pressed" else Color(0.18, 0.22, 0.3))
-		box.border_color = Color(0.45, 0.7, 0.95)
-		box.set_border_width_all(2)
-		box.set_corner_radius_all(8)
-		b.add_theme_stylebox_override(st, box)
+	if on:
+		for st in ["normal", "hover", "pressed"]: b.add_theme_stylebox_override(st, UIStyle.sb(UIStyle.LIME, Color.WHITE, 2, 14, 8))
+		b.add_theme_color_override("font_color", UIStyle.INK)
+		b.add_theme_color_override("font_hover_color", UIStyle.INK)
 	b.pressed.connect(func(): cb.call(); refresh())
 	g.add_child(b)
 

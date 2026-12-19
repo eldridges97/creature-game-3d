@@ -28,15 +28,25 @@ func setup(layer: CanvasLayer, m: Node) -> void:
 	layer.add_child(label)
 
 func choose_starter(layer: CanvasLayer) -> void:
+	var panel := PanelContainer.new()
+	panel.set_anchors_preset(Control.PRESET_CENTER)
+	panel.position = Vector2(-370, -170)
+	var pv := VBoxContainer.new()
+	pv.add_theme_constant_override("separation", 14)
+	panel.add_child(pv)
+	var title := UIStyle.label("Choose your first Pokémon", 30)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pv.add_child(title)
 	var row := HBoxContainer.new()
-	row.set_anchors_preset(Control.PRESET_CENTER)
-	row.position = Vector2(-330, -60)
+	row.add_theme_constant_override("separation", 14)
+	pv.add_child(row)
 	for s in ["bulbasaur", "charmander", "squirtle"]:
 		var b := Button.new()
 		b.text = PokemonData.battle_display_name(s).capitalize()
-		b.icon = PokemonData.texture(s, "front")
+		b.icon = UIStyle.cropped(PokemonData.texture(s, "front"))
+		b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		b.add_theme_font_size_override("font_size", 26)
-		b.custom_minimum_size = Vector2(210, 150)
+		b.custom_minimum_size = Vector2(230, 220)
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.expand_icon = true
@@ -44,10 +54,10 @@ func choose_starter(layer: CanvasLayer) -> void:
 			team.append(BattleEngine.make_pokemon(s, 5))
 			main.survival.bag["POKE BALL"] = 10
 			main.survival._show()
-			row.queue_free()
+			panel.queue_free()
 			changed())
 		row.add_child(b)
-	layer.add_child(row)
+	layer.add_child(panel)
 
 func lead() -> Dictionary:
 	for p in team:

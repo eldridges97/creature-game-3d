@@ -91,6 +91,7 @@ var cave_members: Array[int] = []   # island mouths of this cave, by exit
 var cave_n := -1                    # mouth you came in by
 
 func _ready() -> void:
+	ThemeDB.get_default_theme().merge_with(UIStyle.theme())   # one menu look everywhere
 	if OS.has_feature("mobile"):
 		Engine.max_fps = 60  # phones ran at 120 and heated up
 	else:
@@ -326,12 +327,8 @@ func _build_loading() -> void:
 	load_bar.custom_minimum_size = Vector2(620, 26)
 	load_bar.max_value = 1.0
 	load_bar.show_percentage = false
-	var back := StyleBoxFlat.new()
-	back.bg_color = Color(0.16, 0.19, 0.24)
-	back.set_corner_radius_all(6)
-	var fill := StyleBoxFlat.new()
-	fill.bg_color = Color(0.45, 0.72, 0.33)
-	fill.set_corner_radius_all(6)
+	var back := UIStyle.sb(Color(UIStyle.BG, 0.95), UIStyle.PILL, 2, 10, 0)
+	var fill := UIStyle.sb(UIStyle.LIME, Color(0, 0, 0, 0), 0, 8, 0)
 	load_bar.add_theme_stylebox_override("background", back)
 	load_bar.add_theme_stylebox_override("fill", fill)
 	box.add_child(load_bar)
@@ -1588,6 +1585,17 @@ func _shot_run() -> void:
 				player.global_position = landmarks.portal + Vector3(0, 0.3, 1.5)
 			cam_focus = player.global_position
 			camera.global_position = cam_focus + cam_off()
+		# The game menu on one tab (menu look checks): PW3D_MENU = tab index.
+		if OS.get_environment("PW3D_MENU") != "":
+			for it in ["POKE BALL", "GREAT BALL", "POTION", "SUPER POTION", "REVIVE", "ORAN BERRY", "FIRE STONE", "RARE CANDY", "ESCAPE ROPE"]: survival.bag[it] = 3
+			if party.team.size() < 3:
+				party.team.append(BattleEngine.make_pokemon("pikachu", 12))
+				party.team.append(BattleEngine.make_pokemon("lapras", 20))
+				party.team[1].hp = 9
+			for sp in ["bulbasaur", "charmander", "squirtle", "pikachu", "lapras", "gengar", "eevee", "dragonite", "mewtwo", "tyrantrum"]: menu.seen[sp] = 1; menu.caught[sp] = 1
+			menu.open_tab(int(OS.get_environment("PW3D_MENU")))
+			menu.visible = true
+			for f in 30: await get_tree().process_frame
 		# A battle on the spot (battle screen checks): PW3D_BATTLE = species.
 		if OS.get_environment("PW3D_BATTLE") != "":
 			if OS.get_environment("PW3D_TIME") != "": clock.time = float(OS.get_environment("PW3D_TIME"))
