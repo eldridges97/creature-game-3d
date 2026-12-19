@@ -150,7 +150,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	progress = 0.0
 	seed_value = new_seed
 	rng.seed = new_seed
-	t2 = OS.get_environment("PW3D_T2") != "0"   # v2 is the default; PW3D_T2=0 for the old terraces
+	t2 = OS.get_environment("PW3D_T2") == "1"   # old terraces by default (v2 untuned for phones); PW3D_T2=1 for v2
 	type = new_type if new_type != "" else TYPES[rng.randi() % TYPES.size()]
 	parts = type.split("+")
 	base = parts[0]
