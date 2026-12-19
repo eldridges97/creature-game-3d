@@ -97,6 +97,7 @@ var cave_kinds: Array[int] = []          # Cave.KIND per mouth
 var cave_sys: Array[int] = []            # mouths with the same id share one cave
 var mouth_orig: Array = []                # per mouth: {fine index: height before the cut}
 var cave_tops: Array[float] = []         # cliff height above each mouth
+var cave_face: Array[float] = []         # cliff mouths: how far in (m, along -dir) the rock face stands
 var cave_ground: Array[bool] = []        # true: a ramp down into flat ground, not a cliff mouth
 const RAMP := 2.2                        # how far a ground entrance goes down
 const RAMP_LEN := 3.8
@@ -1814,6 +1815,7 @@ func _caves() -> void:
 	cave_kinds.clear()
 	cave_sys.clear()
 	cave_tops.clear()
+	cave_face.clear()
 	mouth_orig.clear()
 	cave_ground.clear()
 	var face := {}
@@ -1937,13 +1939,7 @@ func _mouths() -> void:
 		# further in also hold the cliff top).
 		# Cliff mouth: the cut and the arch show the cliff's own rock (the
 		# foot cell could carry another strip, and the arch took it).
-		if not cave_ground[n]:
-			var back: Vector2i = caves[n] - cave_dirs[n] * 3
-			var rock := strip_id[back.y * SIZE + back.x]
-			for cj in range(caves[n].y - 4, caves[n].y + 5):
-				for ci in range(caves[n].x - 4, caves[n].x + 5):
-					var v := Vector2(ci + 0.5, cj + 0.5) - c
-					if -v.dot(d) > -1.0 and absf(v.dot(side)) < 2.5: strip_id[cj * SIZE + ci] = rock
+		# Cliff mouth: the cliff is left whole (a rock arch stands against it).
 		var t_a := 0.0 if cave_ground[n] else -2.5
 		var t_b := RAMP_LEN - 0.6 if cave_ground[n] else 0.4
 		for cj in range(caves[n].y - 7, caves[n].y + 8):
@@ -1955,6 +1951,7 @@ func _mouths() -> void:
 				if cave_kinds[n] == Cave.KIND.ICE: ground_id[gk] = G.ICE
 				elif wear.has(ground_id[gk]): ground_id[gk] = wear[ground_id[gk]]
 		var orig := {}   # fine index -> height before the cut (main rebuilds the roof from it)
+		cave_face.append(_face_t(c, d, side, h) if not cave_ground[n] else 0.0)
 		var f0 := Vector2i(((c - Vector2(6, 6)) * FINE).floor())
 		for fj in range(f0.y, f0.y + 12 * FINE + 1):
 			for fi in range(f0.x, f0.x + 12 * FINE + 1):
@@ -1975,11 +1972,22 @@ func _mouths() -> void:
 						if not orig.has(k): orig[k] = fine_heights[k]
 						fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], y, wg))
 					continue
-				var w := (1.0 - smoothstep(0.85, 1.35, s)) * (1.0 - smoothstep(2.4, 2.9, t)) * smoothstep(-0.6, 0.0, t)
-				if w > 0.0:
-					if not orig.has(k): orig[k] = fine_heights[k]
-					fine_heights[k] = minf(fine_heights[k], lerpf(fine_heights[k], h, w))
 		mouth_orig.append(orig)
+
+## How far in from the mouth cell's centre the cliff face stands, at its
+## front-most across the opening (any height up to the arch top).
+func _face_t(c: Vector2, d: Vector2, side: Vector2, h: float) -> float:
+	var best := 3.0
+	for si in 9:
+		var sv := -1.1 + 2.2 * si / 8.0
+		for y: float in [h + 0.6, h + 1.2, h + 1.8, h + 2.3]:
+			var t := -0.6
+			while t < 3.0:
+				var p := c + side * sv - d * t
+				if height_at(p.x, p.y) > y: break
+				t += 0.05
+			best = minf(best, t)
+	return best
 
 ## Mouths sharing cave n's cave, in exit order (n's own among them).
 func cave_members(n: int) -> Array[int]:
@@ -1996,7 +2004,9 @@ func cave_spots(n: int) -> Array:
 	if cave_ground[n]:
 		var t := RAMP_LEN + 0.1
 		return [Vector3(c.x - d.x * t, y - RAMP, c.y - d.y * t), Vector2(c.x - d.x * (t - 0.3), c.y - d.y * (t - 0.3)), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
-	return [Vector3(c.x - d.x * 0.6, y, c.y - d.y * 0.6), Vector2(c.x - d.x * 1.7, c.y - d.y * 1.7), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
+	# The way in: at the foot of the rock face, inside the arch.
+	var f: float = cave_face[n] if n < cave_face.size() else 0.0
+	return [Vector3(c.x - d.x * (f - 0.3), y, c.y - d.y * (f - 0.3)), Vector2(c.x - d.x * (f - 0.45), c.y - d.y * (f - 0.45)), Vector3(c.x + d.x * 0.7, y + 0.2, c.y + d.y * 0.7)]
 
 func near_cave(i: int, j: int) -> bool:
 	for c in caves:
