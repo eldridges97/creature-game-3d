@@ -125,13 +125,13 @@ static func gem_mat(col: Color) -> ShaderMaterial:
 
 ## Icosphere (one split) pushed about by noise, flat-shaded facets; base
 ## flat and sunk a little. Shapes: boulder, slab, crag, push, block.
-static func _rock_st(st: SurfaceTool, rng: RandomNumberGenerator, w: float, shape: String, xf := Transform3D.IDENTITY) -> void:
+static func _rock_st(st: SurfaceTool, rng: RandomNumberGenerator, w: float, shape: String, xf := Transform3D.IDENTITY, fine := true) -> void:
 	var t := (1.0 + sqrt(5.0)) / 2.0
 	var v: Array[Vector3] = [Vector3(-1,t,0),Vector3(1,t,0),Vector3(-1,-t,0),Vector3(1,-t,0),Vector3(0,-1,t),Vector3(0,1,t),Vector3(0,-1,-t),Vector3(0,1,-t),Vector3(t,0,-1),Vector3(t,0,1),Vector3(-t,0,-1),Vector3(-t,0,1)]
 	var f: Array = [[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]]
 	var mid := {}
 	var f2: Array = []
-	for tri in f:
+	for tri in (f if fine else []):
 		var m: Array = []
 		for e in 3:
 			var a: int = tri[e]
@@ -142,6 +142,7 @@ static func _rock_st(st: SurfaceTool, rng: RandomNumberGenerator, w: float, shap
 				v.append((v[a] + v[b]) * 0.5)
 			m.append(mid[key])
 		f2.append([tri[0], m[0], m[2]]); f2.append([tri[1], m[1], m[0]]); f2.append([tri[2], m[2], m[1]]); f2.append([m[0], m[1], m[2]])
+	if not fine: f2 = f   # 20 faces: angular, cheap (terrain v2 crags)
 	var n := FastNoiseLite.new()
 	n.seed = rng.randi()
 	n.frequency = 1.3

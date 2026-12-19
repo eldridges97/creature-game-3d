@@ -1751,12 +1751,30 @@ func _fine() -> void:
 	if t2: _jag_faces()
 	_bank_lips()
 
+var _prejag := PackedFloat32Array()
+
+## v2: the plain face back round each cave mouth (the jagged one stood out
+## in front of the opening and blocked the way in), easing out over 7 m.
+func _unjag_caves() -> void:
+	if _prejag.is_empty(): return
+	for c in caves:
+		var cx := (c.x + 0.5) * FINE
+		var cy := (c.y + 0.5) * FINE
+		var r := 7.0 * FINE
+		for fj in range(maxi(0, int(cy - r)), mini(FS, int(cy + r) + 1)):
+			for fi in range(maxi(0, int(cx - r)), mini(FS, int(cx + r) + 1)):
+				var d := Vector2(fi - cx, fj - cy).length() / FINE
+				var k := fj * FS + fi
+				fine_heights[k] = lerpf(fine_heights[k], _prejag[k], smoothstep(7.0, 4.0, d))
+	_prejag = PackedFloat32Array()
+
 ## v2: rock faces broken up: buttresses, gullies and ledges. Heights on steep
 ## samples get noise, clamped to the local foot and lip, so the face's
 ## outline juts in and out without spikes above the top.
 func _jag_faces() -> void:
 	var s := FS
 	var src := fine_heights.duplicate()
+	_prejag = src
 	var big := _noise(24, 1.0 / 5.0, 2)
 	var small := _noise(25, 1.0 / 1.5, 2)
 	var huge := _noise(26, 1.0 / 13.0, 2)
@@ -1991,6 +2009,7 @@ func _caves() -> void:
 		cave_sys[pair.y] = cave_sys[pair.x]
 		if cave_kinds[pair.y] == Cave.KIND.SEA: cave_kinds[pair.x] = Cave.KIND.SEA
 		cave_kinds[pair.y] = cave_kinds[pair.x]
+	if t2: _unjag_caves()
 	if spire.x >= 0: _spire_mouths()
 	_mouths()
 

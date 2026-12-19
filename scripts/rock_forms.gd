@@ -13,7 +13,16 @@ const DIRS := [Vector2(1, 0), Vector2(0.7071, 0.7071), Vector2(0, 1), Vector2(-0
 static func build(gen: IslandGen, parent: Node3D) -> int:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = gen.seed_value * 31 + 7
-	var sts := {}   # Vector3i(block x, block z, rock) -> SurfaceTool
+	var sts := {}   # Vector3i(block x, block z, rock) -> SurfaceTool (solid: ledges, arches)
+	var deco := {}  # same keys: crags on faces (seen, not walked on: no collider)
+	# Kept clear: cave mouths, the spire, landmarks and the spawn.
+	var keep: Array = []
+	for c in gen.caves: keep.append([Vector2(c) + Vector2(0.5, 0.5), 14.0])
+	if gen.spire.x >= 0: keep.append([gen.spire, gen.spire_reach + 20.0])
+	for sn in gen.site_rect:
+		var sr: Rect2i = gen.site_rect[sn]
+		keep.append([Vector2(sr.get_center()), sr.size.length() * 0.5 + 8.0])
+	keep.append([gen.spawn, 10.0])
 	var used := {}
 	var count := 0
 	var S := IslandGen.SIZE
@@ -32,8 +41,12 @@ static func build(gen: IslandGen, parent: Node3D) -> int:
 					best = dr
 					d = dd
 			if best < 3.0: continue
-			var cell := Vector2i(int(p.x / 7.0), int(p.y / 7.0))
+			var cell := Vector2i(int(p.x / 10.0), int(p.y / 10.0))
 			if used.has(cell): continue
+			var clear := true
+			for kp in keep:
+				if p.distance_to(kp[0]) < kp[1]: clear = false
+			if not clear: continue
 			used[cell] = true
 			# The lip: walk out until the ground falls away.
 			var e := p
@@ -57,18 +70,23 @@ static func build(gen: IslandGen, parent: Node3D) -> int:
 				st0.begin(Mesh.PRIMITIVE_TRIANGLES)
 				sts[key] = st0
 			var st: SurfaceTool = sts[key]
+			if not deco.has(key):
+				var sd := SurfaceTool.new()
+				sd.begin(Mesh.PRIMITIVE_TRIANGLES)
+				deco[key] = sd
+			var sdc: SurfaceTool = deco[key]
 			var along := Vector3(-d.y, 0.0, d.x)
 			var yaw := atan2(-along.z, along.x)
 			# Overhanging ledge: a slab upside down (flat face up), its top just
 			# under the grass, jutting out past the face.
-			if rng.randf() < 0.75:
+			if rng.randf() < 0.6:
 				var w := rng.randf_range(2.6, 4.6)
 				var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, PI) * Basis.from_scale(Vector3(1.0, rng.randf_range(1.1, 1.8), rng.randf_range(0.9, 1.3)))
 				var at := Vector3(e.x + d.x * rng.randf_range(0.2, 0.7), top + 0.02, e.y + d.y * rng.randf_range(0.2, 0.7))
 				Props3D._rock_st(st, rng, w, "slab", Transform3D(b, at))
 				count += 1
 			# Crags jutting from the face below.
-			var n := 1 + int(drop / 5.0)
+			var n := mini(1 + int(drop / 8.0), 2)
 			for c in n:
 				var hy := foot + drop * rng.randf_range(0.15, 0.75)
 				var m := e
@@ -79,21 +97,29 @@ static func build(gen: IslandGen, parent: Node3D) -> int:
 				var off := along * rng.randf_range(-2.5, 2.5)
 				var b2 := Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, rng.randf_range(-0.4, 0.4))
 				var at2 := Vector3(m.x - d.x * w2 * 0.15, hy - w2 * 0.35, m.y - d.y * w2 * 0.15) + off
-				Props3D._rock_st(st, rng, w2, "crag" if rng.randf() < 0.5 else "block", Transform3D(b2, at2))
+				Props3D._rock_st(sdc, rng, w2, "crag" if rng.randf() < 0.5 else "block", Transform3D(b2, at2), false)
 				count += 1
-	count += _arches(gen, rng, sts)
-	for key: Vector3i in sts:
-		var st: SurfaceTool = sts[key]
-		var mesh := st.commit()
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.material_override = mat(key.z)
-		parent.add_child(mi)
-		var body := StaticBody3D.new()
-		var cs := CollisionShape3D.new()
-		cs.shape = mesh.create_trimesh_shape()
-		body.add_child(cs)
-		parent.add_child(body)
+	count += _arches(gen, rng, sts, keep)
+	for solid in [true, false]:
+		var group: Dictionary = sts if solid else deco
+		for key: Vector3i in group:
+			var st: SurfaceTool = group[key]
+			var mesh := st.commit()
+			if mesh.get_surface_count() == 0: continue
+			var mi := MeshInstance3D.new()
+			mi.mesh = mesh
+			mi.material_override = mat(key.z)
+			# Off past ~110 m (the camera never needs them that far out).
+			mi.visibility_range_end = 110.0
+			mi.visibility_range_end_margin = 10.0
+			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			parent.add_child(mi)
+			if not solid: continue
+			var body := StaticBody3D.new()
+			var cs := CollisionShape3D.new()
+			cs.shape = mesh.create_trimesh_shape()
+			body.add_child(cs)
+			parent.add_child(body)
 	return count
 
 static var _mats := {}
@@ -109,7 +135,7 @@ static func mat(s: int) -> ShaderMaterial:
 
 ## Natural arches: a leg on a rocky shore, the other out in the shallows,
 ## built as a chain of crags along a curve, thick at the feet.
-static func _arches(gen: IslandGen, rng: RandomNumberGenerator, sts: Dictionary) -> int:
+static func _arches(gen: IslandGen, rng: RandomNumberGenerator, sts: Dictionary, keep: Array) -> int:
 	var want := rng.randi_range(2, 4) + (3 if gen.has("karst") else 0)
 	var made := 0
 	var placed: Array[Vector2] = []
@@ -129,6 +155,8 @@ static func _arches(gen: IslandGen, rng: RandomNumberGenerator, sts: Dictionary)
 		var mid := (a + b) * 0.5
 		if gen.water_depth(mid.x, mid.y) < 0.4: continue
 		var far := true
+		for kp in keep:
+			if a.distance_to(kp[0]) < kp[1] + 15.0 or b.distance_to(kp[0]) < kp[1] + 15.0: far = false
 		for o in placed:
 			if o.distance_to(a) < 60.0: far = false
 		if not far: continue

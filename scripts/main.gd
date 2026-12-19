@@ -1944,7 +1944,9 @@ func _shot_run() -> void:
 			await RenderingServer.frame_post_draw
 			var im := get_viewport().get_texture().get_image()
 			im.convert(Image.FORMAT_RGB8)
-			if f == 0: im.save_png(prefix + "_still.png")
+			if f == 0:
+				im.save_png(prefix + "_still.png")
+				print("STILL prims ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME), " draws ", RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
 			var fa := FileAccess.open(prefix + "_%03d.bin" % f, FileAccess.WRITE)
 			fa.store_buffer(im.get_data())
 			fa.close()
