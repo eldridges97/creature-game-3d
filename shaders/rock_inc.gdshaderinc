@@ -17,7 +17,7 @@ vec3 rock_col(float s) {
 	int i = int(s + 0.5);
 	if (i == 1) return vec3(0.72, 0.60, 0.44);
 	if (i == 2) return vec3(0.36, 0.38, 0.33);
-	if (i == 3) return vec3(0.60, 0.64, 0.70);
+	if (i == 3) return vec3(0.55, 0.74, 0.90);   // glacier ice
 	if (i == 5) return vec3(0.66, 0.40, 0.30);
 	if (i == 6) return vec3(0.25, 0.23, 0.24);
 	return vec3(0.44, 0.45, 0.44);

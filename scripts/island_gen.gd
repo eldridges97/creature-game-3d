@@ -83,6 +83,21 @@ const SPIRE_TOP := 30.0
 const SPIRE_SHELF := 24.0
 var _spire_noise: FastNoiseLite
 var _floes: Array = []
+## Each bird's landmark has its own shape round the summit core:
+## zapdos a cluster of needle peaks and sea stacks, articuno tiered glacier
+## shelves, moltres a jagged cone with lava gullies. [centre, radius, height].
+var spire_peaks: Array = []
+var spire_land := Vector2.DOWN   # towards the nearest land: the cave side, kept clear
+var spire_lava: Array = []       # moltres: angles of the lava gullies
+var _ridge: FastNoiseLite
+## The landmark is its own island: lobes [centre, radius, stretch, angle],
+## and big rock masses rising out of it besides the summit core
+## [centre, radius, height]. spire_scale: 1 full size, less where the sea
+## had no room.
+var spire_isle: Array = []
+var spire_massifs: Array = []
+var spire_scale := 1.0
+const SPIRE_WIN := 125
 const MANGROVE_TYPES := ["jungle", "lakeland", "archipelago", "classic", "isles"]
 const POCKETS := {POCKET.FAIRY: 1, POCKET.MEADOW: 3, POCKET.MUSHROOM: 2, POCKET.BAMBOO: 2, POCKET.ORCHARD: 2, POCKET.MAPLE: 2}
 const POCKETS_BY_TYPE := {"jungle": {POCKET.BAMBOO: 3, POCKET.MUSHROOM: 3, POCKET.FAIRY: 2},
@@ -893,6 +908,7 @@ func _hydro() -> void:
 	for k0 in n:
 		if seen[k0] == 1 or fill[k0] - heights[k0] < 0.05 or heights[k0] < 0.0 or water_kind[k0] == 4:
 			continue
+		if zone[k0] == ZONE.SPIRE: continue   # the landmark keeps its own shape (a crater is no lake)
 		var comp := PackedInt32Array([k0])
 		seen[k0] = 1
 		var ci := 0
@@ -1376,8 +1392,8 @@ func _ground() -> void:
 					ZONE.ICEBERG: if water_kind[k] == 0: g = G.ICE if n > -0.3 else G.SNOW
 					ZONE.SPIRE: if water_kind[k] == 0:
 						match spire_bird:
-							"articuno": g = G.SNOW if h > 4.0 else (G.ICE if n > -0.25 else G.SNOW)
-							"zapdos": g = G.FLOOR if h > 4.0 or n > 0.0 else G.DIRT
+							"articuno": g = G.SNOW if h > 0.4 or n < 0.3 else G.ICE
+							"zapdos": g = G.ASH if n > 0.25 else G.FLOOR
 							_: g = G.ASH if h > 20.0 or n > 0.1 else G.VOLCANO
 				gi[k - r0 * SIZE] = g
 				# Cliff rock from the smooth climate only (no patch noise), so one
@@ -1400,6 +1416,7 @@ func _ground() -> void:
 				if s == 0 and h < 1.6 * LV:
 					# Sea 6 m off on any side (was _near_sea; inline for speed).
 					if (i >= 6 and water_kind[k - 6] == 1) or (i < SIZE - 6 and water_kind[k + 6] == 1) or (j >= 6 and water_kind[k - 6 * SIZE] == 1) or (j < SIZE - 6 and water_kind[k + 6 * SIZE] == 1): s = 4
+				if zone[k] == ZONE.SPIRE: s = 3 if spire_bird == "articuno" else 6   # ice / black rock faces
 				si[k - r0 * SIZE] = s
 		return [gi, si])
 	ground_id = gs[0]
@@ -2233,52 +2250,211 @@ func _spire_plan() -> void:
 	spire_bird = "articuno" if _sum(TEMP_BIAS) <= -0.15 else ("moltres" if is_volcanic() else "zapdos")
 	if OS.get_environment("PW3D_BIRD") != "": spire_bird = OS.get_environment("PW3D_BIRD")
 	spire_r = {"articuno": 11.0, "zapdos": 10.0, "moltres": 9.0}[spire_bird]
-	spire_reach = {"articuno": 15.0, "zapdos": 14.0, "moltres": 22.0}[spire_bird]
+	spire_reach = {"articuno": 34.0, "zapdos": 34.0, "moltres": 36.0}[spire_bird]   # the whole landform: no climbing round the puzzle
 	var r := RandomNumberGenerator.new()
 	r.seed = seed_value + 9091
 	_spire_noise = _noise(93, 1.0 / 7.0, 2)
 	var lv := func(q: Vector2) -> float:
 		if q.x < 0 or q.y < 0 or q.x >= SIZE or q.y >= SIZE: return -10.0
 		return levels[int(q.y) * SIZE + int(q.x)]
-	for n in 4000:
-		var c := Vector2(r.randi_range(90, SIZE - 91), r.randi_range(90, SIZE - 91))
-		if lv.call(c) > -1.0: continue
-		var ok := true
-		# Out in open sea, not in an atoll's lagoon.
-		for at in atolls:
-			if base == "atoll" and c.distance_to(at[0] + Vector2(SIZE, SIZE) * 0.5) < at[1] + 70.0: ok = false
-		for a in 16:
-			for rad: float in [15.0, 30.0, 45.0, 58.0]:
-				var q := c + Vector2.from_angle(TAU * a / 16.0) * rad
-				if lv.call(q) > -0.3 or zone[int(q.y) * SIZE + int(q.x)] != 0: ok = false
-		if not ok: continue
-		# Land in sight (surfable), not right beside it.
-		var near := false
-		for a in 24:
-			for rad: float in [90.0, 130.0, 170.0, 210.0]:
-				if lv.call(c + Vector2.from_angle(TAU * a / 24.0) * rad) > 0.3: near = true
-		if near:
-			spire = c
-			break
+	for sc: float in [1.0, 0.8, 0.62]:
+		if spire.x >= 0: break
+		var edge := int(SPIRE_WIN * sc) + 10
+		for n in 2500:
+			var c := Vector2(r.randi_range(edge, SIZE - edge - 1), r.randi_range(edge, SIZE - edge - 1))
+			if lv.call(c) > -1.0: continue
+			var ok := true
+			# Out in open sea, not in an atoll's lagoon.
+			for at in atolls:
+				if base == "atoll" and c.distance_to(at[0] + Vector2(SIZE, SIZE) * 0.5) < at[1] + 110.0 * sc: ok = false
+			for a in 20:
+				for rad: float in [20.0, 45.0, 70.0, 95.0, 112.0]:
+					var q := c + Vector2.from_angle(TAU * a / 20.0) * rad * sc
+					if lv.call(q) > -0.3 or zone[int(q.y) * SIZE + int(q.x)] != 0: ok = false
+			if not ok: continue
+			# Land in sight (surfable), not right beside it.
+			var near := false
+			for a in 24:
+				for rad: float in [150.0, 190.0, 230.0, 270.0]:
+					if lv.call(c + Vector2.from_angle(TAU * a / 24.0) * rad * sc) > 0.3: near = true
+			if near:
+				spire = c
+				spire_scale = sc
+				break
 	if spire.x < 0: return
+	# Which way the land is (the cave mouth faces it; that side stays a
+	# clean face down to the shelf so the way in can be reached).
+	var bestl := INF
+	for a in 48:
+		var dir := Vector2.from_angle(TAU * a / 48.0)
+		for rad in range(30, 260, 10):
+			if lv.call(spire + dir * rad) > 0.3:
+				if rad < bestl:
+					bestl = rad
+					spire_land = dir
+				break
+	# Snap to the axis the mouth will use.
+	spire_land = Vector2(signf(spire_land.x), 0) if absf(spire_land.x) > absf(spire_land.y) else Vector2(0, signf(spire_land.y))
+	if spire_land == Vector2.ZERO: spire_land = Vector2.DOWN
+	_ridge = _noise(94, 1.0 / 5.0, 3)
+	_ridge.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	spire_peaks.clear()
+	spire_lava.clear()
+	spire_isle.clear()
+	spire_massifs.clear()
+	var S := spire_scale
+	spire_reach *= S
+	# The island: a big stretched lobe round the summit and one to three
+	# more off it, ragged outlines.
+	spire_isle.append([spire + Vector2.from_angle(r.randf() * TAU) * r.randf_range(0.0, 10.0) * S, r.randf_range(40.0, 52.0) * S, r.randf_range(1.15, 1.6), r.randf() * TAU])
+	for t in r.randi_range(1, 3):
+		var dir := Vector2.from_angle(r.randf() * TAU)
+		var lc := spire + dir * r.randf_range(42.0, 62.0) * S
+		spire_isle.append([lc, r.randf_range(20.0, 34.0) * S, r.randf_range(1.0, 1.7), r.randf() * TAU])
+		# Most outer lobes carry a mass of their own (not on the cave side).
+		if r.randf() < 0.85 and dir.dot(spire_land) < 0.6:
+			var mh: float = {"zapdos": r.randf_range(22.0, 32.0), "articuno": r.randf_range(16.0, 24.0), "moltres": r.randf_range(12.0, 19.0)}[spire_bird]
+			spire_massifs.append([lc + Vector2.from_angle(r.randf() * TAU) * r.randf_range(0.0, 8.0) * S, r.randf_range(5.0, 8.0) * S, mh])
+	var want_peaks: int = {"zapdos": 34, "articuno": 22, "moltres": 22}[spire_bird]
+	for t in 1200:
+		if spire_peaks.size() >= want_peaks: break
+		# Round a mass (core or outer), or out along the coast as stacks.
+		var stack := r.randf() < 0.4
+		var anchor := spire
+		var ar := spire_r
+		if not spire_massifs.is_empty() and r.randf() < 0.45:
+			var m: Array = spire_massifs[r.randi() % spire_massifs.size()]
+			anchor = m[0]
+			ar = m[1]
+		var dir := Vector2.from_angle(r.randf() * TAU)
+		var c := anchor + dir * (r.randf_range(ar + 2.0, ar + 14.0 * S) if not stack else r.randf_range(45.0, 85.0) * S)
+		if (c - spire).normalized().dot(spire_land) > 0.8 and c.distance_to(spire) < 60.0 * S: continue   # the cave side stays open
+		if stack and _spire_isle_m(c) > 0.25: continue
+		var pr := r.randf_range(2.5, 6.0) * S if not stack else r.randf_range(1.6, 3.6) * S
+		var ph := r.randf_range(10.0, 24.0) if not stack else r.randf_range(4.0, 14.0)
+		if spire_bird == "zapdos": ph *= 1.35
+		if spire_bird == "articuno":
+			pr *= 0.8
+			ph *= 0.7
+		var ok := true
+		for q in spire_peaks:
+			if c.distance_to(q[0]) < (pr + float(q[1])) * 0.6: ok = false
+		if ok: spire_peaks.append([c, pr, ph])
+	if spire_bird == "moltres":
+		for t in 60:
+			if spire_lava.size() >= 4: break
+			var a := r.randf() * TAU
+			if Vector2.from_angle(a).dot(spire_land) > 0.5: continue
+			var ok := true
+			for b in spire_lava:
+				if absf(angle_difference(a, b)) < 0.9: ok = false
+			if ok: spire_lava.append(a)
 	for f in (7 if spire_bird == "articuno" else 0):
 		var a := TAU * f / 7.0 + r.randf_range(-0.3, 0.3)
-		_floes.append([spire + Vector2.from_angle(a) * r.randf_range(32.0, 48.0), r.randf_range(2.5, 4.5)])
-	for j in range(int(spire.y) - 60, int(spire.y) + 61):
-		for i in range(int(spire.x) - 60, int(spire.x) + 61):
+		_floes.append([spire + Vector2.from_angle(a) * r.randf_range(78.0, 100.0) * spire_scale, r.randf_range(2.5, 5.5)])
+	var win := int(SPIRE_WIN * spire_scale)
+	for j in range(maxi(1, int(spire.y) - win), mini(SIZE - 1, int(spire.y) + win + 1)):
+		for i in range(maxi(1, int(spire.x) - win), mini(SIZE - 1, int(spire.x) + win + 1)):
 			var k := j * SIZE + i
 			var h := _spire_h(Vector2(i, j))
-			if h < -2.9 and Vector2(i, j).distance_to(spire) > SPIRE_SHELF * 1.2: continue
+			if h < -2.9 and _spire_isle_m(Vector2(i, j)) < -0.25: continue
 			zone[k] = ZONE.SPIRE
 			levels[k] = h / LEVEL_H if h > 0.0 else h / 3.0
 
-## Ground height of the spire, its shelf and floes (metres).
+## How far inside the landmark's island a point is: 0 at the coast, 1 at a
+## lobe's heart, below 0 out at sea.
+func _spire_isle_m(p: Vector2) -> float:
+	var m := -9.0
+	for l in spire_isle:
+		var q: Vector2 = (p - l[0]).rotated(-float(l[3]))
+		q.x /= float(l[2])
+		var ang := atan2(q.y, q.x)
+		var rr: float = l[1] * (1.0 + 0.22 * _spire_noise.get_noise_2d(cos(ang) * 9.0 + float(l[1]), sin(ang) * 9.0) + 0.08 * _spire_noise.get_noise_2d(p.x * 2.0, p.y * 2.0))
+		m = maxf(m, 1.0 - q.length() / rr)
+	return m
+
+## One rock mass: c centre, r0 its top's radius, hm its height, in the
+## bird's style. open: 1 where it must stay clear (the cave side).
+func _mass(p: Vector2, c: Vector2, r0: float, hm: float, rg: float, open: float) -> float:
+	var d := p.distance_to(c)
+	var S := spire_scale
+	match spire_bird:
+		"zapdos":
+			# Ridges and gullies falling from a ragged crest.
+			var to := (p - c) / maxf(d, 0.001)
+			var reach := r0 * 0.6 + 13.0 * S * (0.6 + 0.8 * (_spire_noise.get_noise_2d(to.x * 40.0 + c.x, to.y * 40.0) * 0.5 + 0.5))
+			if d < r0: return hm * (0.85 + 0.3 * rg)
+			var x := (d - r0) / reach
+			if x >= 1.0: return -9.0
+			# Steep, then a ragged skirt: buttresses and gullies.
+			return hm * pow(1.0 - x, 2.2) * (0.6 + 0.6 * rg) * (1.0 - open)
+		"articuno":
+			# Glacier tiers stepping up to the top, sheer faces between.
+			var to := (p - c) / maxf(d, 0.001)
+			var h := -9.0
+			var steps := [[r0 + 34.0 * S, 0.1], [r0 + 25.0 * S, 0.3], [r0 + 17.0 * S, 0.52], [r0 + 9.0 * S, 0.76], [r0, 1.0]]
+			for t in steps:
+				# Each shelf leans its own way and has a ragged, lobed edge.
+				var lean := Vector2.from_angle(float(t[1]) * 37.0 + c.x) * float(t[0]) * 0.22
+				var q := p - lean * (1.0 - float(t[1]))
+				var dq := q.distance_to(c)
+				var tq := (q - c) / maxf(dq, 0.001)
+				var tr: float = t[0] * (1.0 + 0.3 * _spire_noise.get_noise_2d(tq.x * 22.0 + t[1] * 50.0, tq.y * 22.0 + c.y))
+				d = dq
+				if d < tr + 0.6:
+					var th: float = hm * float(t[1]) + 0.6 * (rg - 0.5)
+					th = lerpf(th, 0.6, open)
+					h = maxf(h, lerpf(th, -3.0, smoothstep(tr - 0.2, tr + 0.6, d)))
+			return h
+		_:
+			# Moltres: a broad jagged cone.
+			var base := r0 + r0 * 0.3 + 26.0 * S
+			if d >= base: return -9.0
+			if d < r0: return hm * (0.9 + 0.2 * rg)
+			var x := (d - r0) / (base - r0)
+			return lerpf(hm * pow(1.0 - x, 1.7) * (0.82 + 0.3 * rg), -9.0, open)
+
+## Ground height of the landmark island (metres): its own coast and low
+## rocky ground, the summit core, the rock masses and peaks.
 func _spire_h(p: Vector2) -> float:
+	var h := _spire_core(p)
+	if spire_isle.is_empty(): return h
+	var d := p.distance_to(spire)
+	var to := (p - spire) / maxf(d, 0.001)
+	var open := smoothstep(0.75, 0.92, to.dot(spire_land)) * smoothstep(60.0 * spire_scale, 40.0 * spire_scale, d)   # the cave side
+	var rg := _ridge.get_noise_2d(p.x, p.y) * 0.5 + 0.5      # ridged 0..1
+	var nz := _spire_noise.get_noise_2d(p.x, p.y)
+	# The island itself: beach, then low ground rising in rocky swells.
+	var m := _spire_isle_m(p)
+	var isle := lerpf(-3.0, 0.55 + 0.1 * nz, smoothstep(-0.05, 0.06, m))
+	if m > 0.06: isle += 2.6 * smoothstep(0.06, 0.6, m) * (0.35 + 0.65 * rg) * (1.0 - open)
+	h = maxf(h, isle)
+	var main_h: float = {"zapdos": 31.0, "articuno": 24.0, "moltres": 25.0}[spire_bird]
+	if d > spire_r - 0.5: h = maxf(h, _mass(p, spire, spire_r, main_h, rg, open))
+	for ms in spire_massifs:
+		h = maxf(h, _mass(p, ms[0], ms[1], ms[2], rg, 0.0))
+	if spire_bird == "moltres":
+		# Lava gullies down the main cone, and a crown of black peaks round
+		# the crater.
+		for a: float in spire_lava:
+			var ad := absf(angle_difference(atan2(to.y, to.x), a)) * d
+			if d > spire_r + 1.0 and h > 0.6: h -= 1.6 * smoothstep(2.2, 0.4, ad)
+		if d > spire_r - 1.0 and d < spire_r + 3.5:
+			h = maxf(h, 26.0 + 5.0 * pow(rg, 1.5) * smoothstep(spire_r - 1.0, spire_r + 0.5, d) * smoothstep(spire_r + 3.5, spire_r + 1.5, d))
+	# Peaks and sea stacks: sharp cones, ragged by the ridge noise.
+	for q in spire_peaks:
+		var qd := p.distance_to(q[0])
+		var qr: float = q[1] * (1.0 + 0.25 * nz)
+		if qd < qr:
+			var x := qd / qr
+			h = maxf(h, float(q[2]) * pow(1.0 - x, 0.85 if spire_bird != "articuno" else 0.5) * (0.8 + 0.35 * rg))
+	return h
+
+func _spire_core(p: Vector2) -> float:
 	var nz := _spire_noise.get_noise_2d(p.x, p.y)
 	var d := p.distance_to(spire)
 	var rc := spire_r * (1.0 + 0.16 * nz)
-	var rs := (SPIRE_SHELF + (9.0 if spire_bird == "moltres" else 0.0)) * (1.0 + 0.15 * nz)
-	var h := lerpf(0.55 + 0.12 * nz, -3.0, smoothstep(rs * 0.85, rs * 1.05, d))
+	var h := -3.0   # the island round it is _spire_h's
 	for f in _floes:
 		var fd: float = p.distance_to(f[0]) / (float(f[1]) * (1.0 + 0.25 * nz))
 		if fd < 1.2: h = maxf(h, lerpf(0.4, -3.0, smoothstep(0.85, 1.15, fd)))
@@ -2302,15 +2478,17 @@ func _spire_h(p: Vector2) -> float:
 func _spire_shape(fine: bool) -> void:
 	if spire.x < 0: return
 	if not fine:
-		for j in range(int(spire.y) - 60, int(spire.y) + 61):
-			for i in range(int(spire.x) - 60, int(spire.x) + 61):
+		var win := int(SPIRE_WIN * spire_scale)
+		for j in range(maxi(1, int(spire.y) - win), mini(SIZE - 1, int(spire.y) + win + 1)):
+			for i in range(maxi(1, int(spire.x) - win), mini(SIZE - 1, int(spire.x) + win + 1)):
 				var k := j * SIZE + i
 				if zone[k] != ZONE.SPIRE: continue
 				heights[k] = _spire_h(Vector2(i, j))
 				roll[k] = 0.0
 		return
-	for fj in range((int(spire.y) - 60) * FINE, (int(spire.y) + 61) * FINE):
-		for fi in range((int(spire.x) - 60) * FINE, (int(spire.x) + 61) * FINE):
+	var fw := int(SPIRE_WIN * spire_scale)
+	for fj in range(maxi(1, int(spire.y) - fw) * FINE, mini(SIZE - 1, int(spire.y) + fw + 1) * FINE):
+		for fi in range(maxi(1, int(spire.x) - fw) * FINE, mini(SIZE - 1, int(spire.x) + fw + 1) * FINE):
 			var p := Vector2(fi, fj) / float(FINE)
 			if zone[int(p.y) * SIZE + int(p.x)] != ZONE.SPIRE: continue
 			fine_heights[fj * FS + fi] = _spire_h(p)
@@ -2318,16 +2496,7 @@ func _spire_shape(fine: bool) -> void:
 ## The spire's two mouths, one cave: at the foot facing the nearest land,
 ## and a ramp down from the summit. The nest sits to one side up top.
 func _spire_mouths() -> void:
-	var to_land := Vector2.DOWN
-	var best := INF
-	for a in 48:
-		var dir := Vector2.from_angle(TAU * a / 48.0)
-		for rad in range(30, 260, 10):
-			var q := spire + dir * rad
-			if q.x < 0 or q.y < 0 or q.x >= SIZE or q.y >= SIZE: break
-			if heights[int(q.y) * SIZE + int(q.x)] > 0.3 and zone[int(q.y) * SIZE + int(q.x)] != ZONE.SPIRE:
-				if rad < best: best = rad; to_land = dir
-				break
+	var to_land := spire_land
 	var d := Vector2i(signi(int(round(to_land.x))), 0) if absf(to_land.x) > absf(to_land.y) else Vector2i(0, signi(int(round(to_land.y))))
 	if d == Vector2i.ZERO: d = Vector2i(0, 1)
 	# Foot of the face: the first low cell out from the centre.

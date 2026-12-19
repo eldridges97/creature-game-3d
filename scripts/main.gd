@@ -826,6 +826,9 @@ func _build_world() -> void:
 	survival.reset_world(world_root)
 	landmarks.build(gen, world_root)
 	if gen.t2: print("Rock forms %d" % RockForms.build(gen, world_root))
+	var sfx := SpireFx.new()
+	world_root.add_child(sfx)
+	sfx.build(gen, self)
 	legends.build(gen, world_root)
 	survival.again.visible = false
 	wild.reset(world_root)
