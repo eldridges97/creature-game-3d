@@ -19,7 +19,7 @@ func _ready() -> void:
 	var r := RandomNumberGenerator.new()
 	r.seed = 7
 	for i in 90: stars.append(Vector3(r.randf(), r.randf() * 0.5, r.randf() * TAU))
-	title_label = _text("Creature Game 3D", 84, Color(1.0, 0.95, 0.82), 16)
+	title_label = _text("PokéTides", 84, Color(1.0, 0.95, 0.82), 16)
 	title_label.anchor_top = 0.16
 	title_label.anchor_bottom = 0.16
 	add_child(title_label)

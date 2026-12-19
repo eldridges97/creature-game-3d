@@ -126,7 +126,7 @@ func _page_main() -> Control:
 	col.position = Vector2(80, 60)
 	col.add_theme_constant_override("separation", 16)
 	page.add_child(col)
-	col.add_child(_label("Creature Game 3D", 72, Color(1.0, 0.96, 0.84), 14))
+	col.add_child(_label("PokéTides", 72, Color(1.0, 0.96, 0.84), 14))
 	var gap := Control.new()
 	gap.custom_minimum_size = Vector2(0, 30)
 	col.add_child(gap)
