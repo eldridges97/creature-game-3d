@@ -110,6 +110,8 @@ var river_ends: Array = []   # [end cell Vector2, into a lake?] (tests)
 var river_count := 0
 # Landmass plan (relative to the grid centre, metres).
 var centers: Array[Vector2] = []
+## Atoll rings: [centre, radius, band width x, mouth angle, mouth half-angle (0 none)].
+var atolls := []
 var radii: Array[float] = []
 var bumps: Array[float] = []
 var climate_axis := Vector2.ZERO
@@ -245,7 +247,7 @@ func _most(table: Dictionary, fallback: float) -> float:
 
 func _plan() -> void:
 	var s := float(SIZE)
-	centers.clear(); radii.clear(); bumps.clear()
+	centers.clear(); radii.clear(); bumps.clear(); atolls.clear()
 	var bump := 0.9 if base in ["volcanic", "hotspot", "arc"] else 0.35
 	match base:
 		"archipelago":
@@ -273,7 +275,9 @@ func _plan() -> void:
 			for i in count:
 				var a := start + (float(i) / (count - 1) - 0.5) * 2.2
 				_add(Vector2.from_angle(a) * s * 0.30 - Vector2.from_angle(start) * s * 0.12, s * rng.randf_range(0.05, 0.085), 0.9)
-		"atoll", "caldera":
+		"atoll":
+			_atoll_plan(s)
+		"caldera":
 			_add(Vector2.ZERO, s * 0.34, 0.0)
 		"barrier":
 			_add(Vector2.ZERO, s * 0.28, bump)
@@ -284,6 +288,44 @@ func _plan() -> void:
 		var order := range(centers.size())
 		order.sort_custom(func(a, b): return radii[a] > radii[b])
 		for o in order.slice(0, 2 if centers.size() > 3 else 1): bumps[o] = 0.9
+
+## Atolls vary: one big ring or two or three smaller ones, bands narrow to
+## wide, some with an open mouth, and a few high islands in or beside them.
+func _atoll_plan(s: float) -> void:
+	var count := 1 if rng.randf() < 0.5 else (2 if rng.randf() < 0.7 else 3)
+	var main_r := s * (0.34 if count == 1 else (0.24 if count == 2 else 0.2))
+	var main_c := Vector2.ZERO if count == 1 else Vector2.from_angle(rng.randf() * TAU) * s * 0.1
+	_add(main_c, main_r, 0.0)
+	var mk := func(c: Vector2, r: float) -> void:
+		var mouth := rng.randf_range(0.3, 0.9) if rng.randf() < 0.65 else 0.0
+		atolls.append([c, r, rng.randf_range(1.4, 3.6), rng.randf() * TAU, mouth])
+	mk.call(main_c, main_r)
+	var tries := 0
+	while atolls.size() < count and tries < 300:
+		tries += 1
+		var r := s * rng.randf_range(0.1, 0.16)
+		var c := Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(0.0, s * 0.42 - r)
+		var ok := true
+		for a in atolls:
+			if c.distance_to(a[0]) < r + a[1] + 24.0: ok = false
+		if ok: mk.call(c, r)
+	# High islands: in a lagoon or out by a reef.
+	var isl := rng.randi_range(0, 3)
+	tries = 0
+	while centers.size() < isl + 1 and tries < 300:
+		tries += 1
+		var a: Array = atolls[rng.randi() % atolls.size()]
+		var r := s * rng.randf_range(0.025, 0.05)
+		var inside := rng.randf() < 0.6
+		var c: Vector2 = a[0] + Vector2.from_angle(rng.randf() * TAU) * (rng.randf_range(0.0, a[1] * 0.8 * 0.8 - 12.0 - r) if inside else a[1] + rng.randf_range(20.0, 45.0) + r)
+		if c.length() + r > s * 0.45: continue
+		var ok := true
+		for i in range(1, centers.size()):
+			if c.distance_to(centers[i]) < r + radii[i] + 12.0: ok = false
+		for b in atolls:
+			# Clear of every ring's band.
+			if absf(c.distance_to(b[0]) - b[1] * 0.8) < r + 8.0 * b[2] + 6.0: ok = false
+		if ok: _add(c, r, 0.35)
 
 func _add(c: Vector2, r: float, b: float) -> void:
 	centers.append(c); radii.append(r); bumps.append(b)
@@ -346,7 +388,14 @@ func _fields() -> void:
 				var lk := (j - r0) * SIZE + i
 				var h: float
 				if base == "atoll":
-					h = _atoll(Vector2(wx, wy), radii[0], e, gap_noise)
+					h = -1.0
+					for a in atolls: h = maxf(h, _atoll(Vector2(wx, wy) - a[0], a[1], e, gap_noise, a[2], a[3], a[4]))
+					# High islands in or beside the lagoons.
+					for c in range(1, centers.size()):
+						var q := Vector2(wx, wy).distance_to(centers[c]) / radii[c]
+						if q < 1.8:
+							var core := maxf(0.0, 1.0 - q / 0.5)
+							h = maxf(h, 0.55 * (1.0 - q * q) + 0.2 * e + bumps[c] * core * core)
 				elif base == "caldera":
 					h = _caldera(Vector2(wx, wy), radii[0], e, breach)
 				else:
@@ -379,14 +428,18 @@ func _fields() -> void:
 
 ## An atoll: a low ring of sandy islets round a shallow lagoon, broken by
 ## passes.
-func _atoll(p: Vector2, r: float, e: float, gap_noise: FastNoiseLite) -> float:
+func _atoll(p: Vector2, r: float, e: float, gap_noise: FastNoiseLite, wide := 1.0, mouth_at := 0.0, mouth := 0.0) -> float:
 	var d := p.length()
 	var ring := r * 0.8
-	var width := 5.0 + 3.0 * e
+	var width := (5.0 + 3.0 * e) * wide
 	var across := (d - ring) / width
 	var land := 0.16 - across * across * 0.16
-	if gap_noise.get_noise_2d(p.x, p.y) > 0.35:
+	# Passes: wide bands break less often.
+	if gap_noise.get_noise_2d(p.x, p.y) > 0.35 + 0.08 * (wide - 1.0):
 		land -= 0.2
+	# An open mouth: a wide gap of wavering edges into the lagoon.
+	if mouth > 0.0 and absf(angle_difference(p.angle(), mouth_at)) < mouth * (1.0 + 0.25 * e):
+		land = minf(land, -0.08)
 	var lagoon := -0.05 if d < ring else -0.05 - (d - ring) / r * 0.6
 	return maxf(land, lagoon)
 
@@ -1501,6 +1554,7 @@ func _trenches() -> void:
 			var ww := w * (0.7 + 0.3 * sin(step * 0.05))
 			for j in range(int(p.y - ww - 3), int(p.y + ww + 4)):
 				for i in range(int(p.x - ww - 3), int(p.x + ww + 4)):
+					if i < 0 or j < 0 or i >= SIZE or j >= SIZE: continue
 					var kk := j * SIZE + i
 					var d := Vector2(i, j).distance_to(p)
 					if d > ww + 3.0 or levels[kk] > -1.0: continue
@@ -2063,6 +2117,9 @@ func _spire_plan() -> void:
 		var c := Vector2(r.randi_range(90, SIZE - 91), r.randi_range(90, SIZE - 91))
 		if lv.call(c) > -1.0: continue
 		var ok := true
+		# Out in open sea, not in an atoll's lagoon.
+		for at in atolls:
+			if base == "atoll" and c.distance_to(at[0] + Vector2(SIZE, SIZE) * 0.5) < at[1] + 70.0: ok = false
 		for a in 16:
 			for rad: float in [15.0, 30.0, 45.0, 58.0]:
 				var q := c + Vector2.from_angle(TAU * a / 16.0) * rad
@@ -2305,13 +2362,25 @@ func _pick_spawn() -> void:
 	# Never on a patch you can't walk out of (an islet in a deep inlet, a
 	# ledge ringed by cliffs): ban it and look again.
 	var banned := {}
+	# Never on a legendary bird's spire (its top is flat open ground).
+	if spire.x >= 0:
+		var rr := int(spire_reach + 12.0)
+		for j in range(int(spire.y) - rr, int(spire.y) + rr + 1):
+			for i in range(int(spire.x) - rr, int(spire.x) + rr + 1):
+				if i >= 0 and j >= 0 and i < SIZE and j < SIZE and Vector2(i, j).distance_to(spire) <= rr: banned[j * SIZE + i] = true
+	var best_pick := spawn
+	var best_room := -1
 	for pass_ in [[0.4, 0.9, 0.3], [0.3, 3.0, 0.6], [0.2, LEVELS, 1.2]]:
 		for tries in 6:
 			if not _spawn_pass(main, pass_[0], pass_[1], pass_[2], banned): break
 			var room := _walk_room(spawn, 4000)
 			if room.size() >= 4000: return
+			if room.size() > best_room:
+				best_room = room.size()
+				best_pick = spawn
 			for k in room: banned[k] = true
-	# Nothing roomy: the last pick stands.
+	# Nothing roomy: the roomiest pick found.
+	spawn = best_pick
 
 ## Cells reachable on foot and back from p (1 m steps, rise 0.9 m at most,
 ## wading 0.6 m deep at most), up to limit.
@@ -2344,7 +2413,7 @@ func _spawn_pass(main: Vector2, lo: float, hi: float, tol: float, banned := {}) 
 		for i in range(8, SIZE - 8):
 			var k := j * SIZE + i
 			var h := levels[k]
-			if h < lo or h > hi or water_kind[k] != 0 or heights[k] < 0.2 or banned.has(k):
+			if h < lo or h > hi or water_kind[k] != 0 or heights[k] < 0.2 or banned.has(k) or zone[k] == ZONE.SPIRE:
 				continue
 			var d := Vector2(i, j).distance_to(main)
 			if d >= best: continue
