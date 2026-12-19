@@ -97,6 +97,9 @@ func _input(e: InputEvent) -> void:
 		if e.axis_value > 0.6 and not trig[t]: _press("L2" if t == 0 else "R2")
 		trig[t] = e.axis_value > 0.6
 		return
+	# Hidden under the game menu: taps go to the menu, not the pad (keys and
+	# a controller still work above).
+	if not get_parent().visible: return
 	# Mouse events faked from touches must not reach buttons under the pad.
 	if e is InputEventMouse and e.device == InputEvent.DEVICE_ID_EMULATION:
 		if (e is InputEventMouseButton and _over(e.position)) or owners.size() > 0 and e is InputEventMouseMotion:
@@ -199,3 +202,12 @@ func _press(n: String) -> void:
 		"R1": main._set_zoom(main.zoom * 0.8)
 		"L2": _tab(3)
 		"R2": _tab(1)
+
+## Let go of every touch (the pad's hidden under the game menu).
+func release_all() -> void:
+	owners.clear()
+	moves.clear()
+	held.clear()
+	value = Vector2.ZERO
+	run = false
+	queue_redraw()

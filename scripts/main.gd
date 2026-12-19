@@ -379,7 +379,7 @@ func _build_ui() -> void:
 	status.add_theme_constant_override("outline_size", 8)
 	layer.add_child(status)
 	_build_loading()
-	# The old build's gamepad, above the menu (layer 4) so B and Start work there.
+	# The old build's gamepad (hidden while the game menu is open).
 	var pad_layer := CanvasLayer.new()
 	pad_layer.layer = 6
 	add_child(pad_layer)

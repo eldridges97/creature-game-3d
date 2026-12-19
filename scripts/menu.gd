@@ -75,6 +75,11 @@ func toggle() -> void:
 		for t in tabs.get_tab_count(): tabs.set_tab_hidden(t, false)
 		closed.emit()
 	root.visible = is_open
+	# Touch buttons and HUD text off while it's open (they drew over it).
+	if main.title == null:
+		main.ui_layer.visible = not is_open
+		main.pad.get_parent().visible = not is_open
+		if is_open: main.pad.release_all()
 	pending_item = ""
 	main.player.process_mode = Node.PROCESS_MODE_DISABLED if is_open or main.gen == null else Node.PROCESS_MODE_INHERIT
 	if is_open: refresh()
