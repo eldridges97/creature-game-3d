@@ -16,8 +16,9 @@ varying float vdepth;   // true depth from the mesh (UV.y = 1 marks it given)
 varying float has_d;
 varying float edge;   // 1 at the sheet's dry edge corners   // v2: rapids and falls (from the water's own slope)
 
+uniform float res = 1.0;   // ground texels per metre (v2/w3: the 0.5 m ground)
 float ground_h(vec2 w) {
-	vec2 c = clamp(w, vec2(0.0), vec2(size - 1.001));
+	vec2 c = clamp(w * res, vec2(0.0), vec2((size - 1.0) * res - 0.001));
 	ivec2 i = ivec2(floor(c));
 	vec2 t = c - vec2(i);
 	float a = texelFetch(ground, i, 0).r;
@@ -58,7 +59,7 @@ void vertex() {
 void fragment() {
 	vec2 p = wpos.xz;
 	float gh = ground_h(p);
-	float depth = has_d > 0.5 ? vdepth : wpos.y - gh;   // the carved bed, not the coarse ground
+	float depth = res > 1.5 ? wpos.y - gh : (has_d > 0.5 ? vdepth : wpos.y - gh);   // per pixel from the 0.5 m ground where given
 	float spd = length(cur);
 	float flowing = smoothstep(0.1, 0.4, spd);
 	vec2 dir = spd > 0.05 ? cur / spd : normalize(vec2(1.0, 0.35));
@@ -113,7 +114,10 @@ void fragment() {
 	col = mix(col, vec3(0.96, 1.0, 1.0), foam);
 	a = mix(a, 0.95, foam);
 	// Steep water (rapids, falls): white water streaming down the slope.
-	vec3 gn = normalize(cross(dFdy(wpos), dFdx(wpos)));
+	// Face normal from view-space position (small numbers near the camera):
+	// from world position, phone GPUs' low-precision derivatives marked flat
+	// ground as rock along triangle edges (grid lines on the grass).
+	vec3 gn = normalize((INV_VIEW_MATRIX * vec4(cross(dFdy(VERTEX), dFdx(VERTEX)), 0.0)).xyz);
 	float steep = whitew;
 	if (steep > 0.0) {
 		vec2 down = length(gn.xz) > 0.001 ? normalize(gn.xz) * sign(gn.y) : dir;
@@ -123,6 +127,9 @@ void fragment() {
 		col = mix(col, white, steep);
 		a = mix(a, 0.97, steep);
 	}
+	// The shoreline where the ground meets the water (depth from the mesh
+	// crosses 0 between a wet corner and a tucked dry one), not the mesh edge.
+	if (has_d > 0.5) a *= smoothstep(-0.03, 0.05, res > 1.5 ? depth : vdepth);
 	ALBEDO = col * daylight;
 	ALPHA = a * (1.0 - to_sea);
 }

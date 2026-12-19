@@ -756,6 +756,9 @@ func _build_world() -> void:
 	inland.shader = load("res://shaders/water_inland.gdshader")
 	inland.set_shader_parameter("ground", ground_tex)
 	inland.set_shader_parameter("size", float(IslandGen.SIZE))
+	if gen.t2:
+		inland.set_shader_parameter("ground", sea_mat.get_shader_parameter("ground"))   # the 0.5 m ground
+		inland.set_shader_parameter("res", float(IslandGen.FINE))
 	for arrays in built_water:
 		if arrays.is_empty(): continue
 		var wmesh := ArrayMesh.new()

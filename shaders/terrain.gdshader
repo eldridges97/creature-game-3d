@@ -101,7 +101,10 @@ void fragment() {
 		}
 	}
 	col *= 1.0 - 0.25 * wetness;
-	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
+	// Face normal from view-space position (small numbers near the camera):
+	// from world position, phone GPUs' low-precision derivatives marked flat
+	// ground as rock along triangle edges (grid lines on the grass).
+	vec3 fn = normalize((INV_VIEW_MATRIX * vec4(cross(dFdy(VERTEX), dFdx(VERTEX)), 0.0)).xyz);
 	float glass = 0.0;
 	// Rock from the smooth normal: a per-triangle test turned diagonal
 	// cliff edges into a zigzag and left lone diamonds on small banks.
