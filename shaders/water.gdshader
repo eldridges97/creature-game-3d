@@ -6,11 +6,12 @@ render_mode cull_disabled, unshaded, blend_mix, depth_draw_never;
 
 uniform sampler2D ground : filter_linear, repeat_disable;
 uniform float size = 320.0;
+uniform float res = 1.0;   // ground texels per metre (v2: the 0.5 m carved ground)
 
 // Bilinear by hand: float textures aren't filtered on every GPU, which drew
 // the depth bands as 1 m squares.
 float ground_h(vec2 w) {
-	vec2 c = clamp(w, vec2(0.0), vec2(size - 1.001));
+	vec2 c = clamp(w * res, vec2(0.0), vec2((size - 1.0) * res - 0.001));
 	ivec2 i = ivec2(floor(c));
 	vec2 t = c - vec2(i);
 	float a = texelFetch(ground, i, 0).r;

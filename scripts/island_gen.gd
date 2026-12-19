@@ -39,7 +39,7 @@ var roll := PackedFloat32Array()        # gentle rise and fall of the flats, met
 var _edge_t: FastNoiseLite                # fine jitter on climate so biome edges interfinger
 var _edge_m: FastNoiseLite
 var steps := PackedByteArray()          # levels per cliff, per cell (see _terrace)
-## Terrain v2 (PW3D_T2): rolling walkable slopes; cliffs only where the land
+## Terrain v2 (default; PW3D_T2=0 turns it off): rolling walkable slopes; cliffs only where the land
 ## is too steep to walk or in rugged outcrops. cliffy: 0 slope .. 1 cliff.
 var t2 := false
 var cliffy := PackedFloat32Array()
@@ -150,7 +150,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	progress = 0.0
 	seed_value = new_seed
 	rng.seed = new_seed
-	t2 = OS.get_environment("PW3D_T2") != ""
+	t2 = OS.get_environment("PW3D_T2") != "0"   # v2 is the default; PW3D_T2=0 for the old terraces
 	type = new_type if new_type != "" else TYPES[rng.randi() % TYPES.size()]
 	parts = type.split("+")
 	base = parts[0]
@@ -218,6 +218,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	progress = 0.83
 	_caves()
 	_sites()
+	_water_field()
 	progress = 0.85
 
 # --- Landmass plans -------------------------------------------------------
@@ -1215,6 +1216,299 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 			_river_from(back, recv, lake_level, 6, id)
 	return true
 
+## v2: one water surface. Rivers join the fine water grid (lakes are already
+## in it) at their own level, the ground is cut below them and banked just
+## above them beside, and each river runs on into whatever it ends in. The
+## mesh from the grid (TerrainBuilder.water_arrays) is one sheet: rivers,
+## lakes and mouths share edges, and a fall is simply where it drops. Runs
+## last, after everything else that shapes the fine ground.
+func _water_field() -> void:
+	if not t2: return
+	var nw := NO_WATER + 1.0
+	var n := FS * FS
+	var bd := PackedFloat32Array()
+	bd.resize(n)
+	bd.fill(INF)
+	var blev := PackedFloat32Array()
+	blev.resize(n)
+	# Lakes that touch at levels under 1 m apart become one lake at the lower
+	# level (lowering never floods; the higher one's shallows go dry).
+	var comp := PackedInt32Array()
+	comp.resize(n)
+	comp.fill(-1)
+	var stack := PackedInt32Array()
+	var members := PackedInt32Array()
+	for k0 in n:
+		if comp[k0] >= 0 or fine_water[k0] <= nw: continue
+		comp[k0] = k0
+		stack.clear()
+		members.clear()
+		stack.append(k0)
+		var lo := fine_water[k0]
+		var mixed := false
+		while not stack.is_empty():
+			var k := stack[stack.size() - 1]
+			stack.remove_at(stack.size() - 1)
+			members.append(k)
+			var a := fine_water[k]
+			var fi := k % FS
+			for o in [1, -1, FS, -FS]:
+				var q: int = k + o
+				if q < 0 or q >= n or comp[q] >= 0: continue
+				if (o == 1 and fi == FS - 1) or (o == -1 and fi == 0): continue
+				var b := fine_water[q]
+				if b <= nw or absf(a - b) >= 1.0: continue
+				comp[q] = k0
+				stack.append(q)
+				if absf(a - b) > 0.01: mixed = true
+				lo = minf(lo, b)
+		if not mixed: continue
+		for k in members:
+			if fine_heights[k] >= lo - 0.05: fine_water[k] = NO_WATER
+			else: fine_water[k] = lo
+	# Lakes still touching at bigger differences: the higher one's edge cell
+	# becomes a low rim just above it, so each keeps its own shore instead
+	# of a wall of water joining them.
+	var rim: Array[int] = []
+	for fj in range(1, FS - 1):
+		for fi in range(1, FS - 1):
+			var k := fj * FS + fi
+			var a := fine_water[k]
+			if a <= nw: continue
+			for o in [1, -1, FS, -FS]:
+				var b := fine_water[k + o]
+				if b > nw and b < a - 0.1:
+					rim.append(k)
+					break
+	for k in rim:
+		fine_heights[k] = maxf(fine_heights[k], fine_water[k] + 0.05)
+		fine_water[k] = NO_WATER
+	var is_lake := PackedByteArray()
+	is_lake.resize(n)
+	var is_rim := PackedByteArray()
+	is_rim.resize(n)
+	for k in rim: is_rim[k] = 1
+	for k in n:
+		if fine_water[k] > nw: is_lake[k] = 1
+	for ri in river_runs.size():
+		_lake_outlet(river_runs[ri])
+		_extend_mouth(river_runs[ri])
+		var run: Dictionary = river_runs[ri]
+		var pts: PackedVector2Array = run.pts
+		var s: PackedFloat32Array = run.s
+		var ws: PackedFloat32Array = run.w
+		# Each segment: the level runs smoothly along it (nearest point's
+		# level alone made 1 cm stairs that showed as crinkled facets).
+		for q in pts.size() - 1:
+			var a := pts[q] * FINE
+			var b := pts[q + 1] * FINE
+			var ab := b - a
+			var l2 := maxf(ab.length_squared(), 1e-6)
+			var hw: float = ws[q]
+			var r := (hw + 1.5) * FINE
+			var lo := a.min(b) - Vector2(r, r)
+			var hi := a.max(b) + Vector2(r, r)
+			for fj in range(maxi(0, int(lo.y)), mini(FS, int(hi.y) + 2)):
+				for fi in range(maxi(0, int(lo.x)), mini(FS, int(hi.x) + 2)):
+					var f := Vector2(fi, fj)
+					var t := clampf((f - a).dot(ab) / l2, 0.0, 1.0)
+					var rel := f.distance_to(a + ab * t) / FINE / hw
+					var k := fj * FS + fi
+					if rel < bd[k]:
+						bd[k] = rel
+						blev[k] = lerpf(s[q], s[q + 1], t)
+	# Smooth the level across the channel (two passes over river samples):
+	# where two segments' reach met, levels differed by a hair.
+	for pass_n in 2:
+		var sm := blev.duplicate()
+		for k in range(FS + 1, n - FS - 1):
+			if bd[k] > 1.5: continue
+			var sum := blev[k]
+			var cnt := 1.0
+			for o in [1, -1, FS, -FS]:
+				if bd[k + o] <= 1.5:
+					sum += blev[k + o]
+					cnt += 1.0
+			sm[k] = sum / cnt
+		blev = sm
+	for k in n:
+		var rel := bd[k]
+		if rel == INF: continue
+		var lev := blev[k]
+		if fine_water[k] > nw:
+			# A lake keeps its own level where the river runs into it (levels
+			# match); its shore is cut below that so the two meet. A river
+			# skirting a lake at another level takes the cells it runs on.
+			if rel > 1.0 or absf(fine_water[k] - lev) <= 0.3:
+				if rel <= 1.0: fine_heights[k] = minf(fine_heights[k], fine_water[k] - 0.15)
+				continue
+			is_lake[k] = 0
+		if rel <= 1.0:
+			fine_water[k] = lev
+			var bed := lev - 0.15 - 0.45 * (1.0 - rel * rel)
+			if fine_heights[k] > bed: fine_heights[k] = bed
+		elif rel <= 1.5 and lev > 0.15 and fine_water[k] <= nw:
+			# Bank: just above the water, so its edge tucks under ground
+			# instead of hanging over lower land.
+			if fine_heights[k] < lev + 0.05 and fine_heights[k] > lev - 2.0: fine_heights[k] = lev + 0.05
+	# A river beside a lake (not running into it) at another level: the
+	# lake's edge cell becomes a rim just above both, so the river keeps its
+	# whole width and neither hangs a wall of water over the other.
+	var rim2 := {}
+	for fj in range(1, FS - 1):
+		for fi in range(1, FS - 1):
+			var k := fj * FS + fi
+			if is_lake[k] == 0 or bd[k] <= 1.0: continue   # never across a river's own path
+			var a := fine_water[k]
+			if a <= nw: continue
+			var top := a
+			for o in [1, -1, FS, -FS]:
+				var b := fine_water[k + o]
+				if b > nw and is_lake[k + o] == 0 and absf(a - b) > 0.3: top = maxf(top, b)
+			if top > a or rim2.has(k): rim2[k] = top
+			elif top == a:
+				for o in [1, -1, FS, -FS]:
+					var b := fine_water[k + o]
+					if b > nw and is_lake[k + o] == 0 and a - b > 0.3:
+						rim2[k] = a
+						break
+	for k in rim2:
+		fine_heights[k] = maxf(fine_heights[k], float(rim2[k]) + 0.05)
+		fine_water[k] = NO_WATER
+	_coarse_from_fine()
+
+## The level the water is drawn at here (a lake's fine level can differ from
+## its coarse one by most of a metre).
+## Nearby, not just here: the edge cell itself may be a dry rim.
+func _drawn_level(p: Vector2, k: int) -> float:
+	var ci := int(round(p.x * FINE))
+	var cj := int(round(p.y * FINE))
+	# The nearest wet sample (not the highest: a river entering the lower of
+	# two lakes was raised to the upper one).
+	var best := NO_WATER
+	var bd := INF
+	for fj in range(maxi(cj - 4, 0), mini(cj + 5, FS)):
+		for fi in range(maxi(ci - 4, 0), mini(ci + 5, FS)):
+			var w := fine_water[fj * FS + fi]
+			var d := float((fi - ci) * (fi - ci) + (fj - cj) * (fj - cj))
+			if w > NO_WATER + 1.0 and d < bd:
+				bd = d
+				best = w
+	return best if best > NO_WATER + 1.0 else water[k]
+
+## A river leaving a lake starts at the lake's level and eases down from
+## it (it began up to a metre lower: a wall of water at the outlet).
+func _lake_outlet(run: Dictionary) -> void:
+	var pts: PackedVector2Array = run.pts
+	var s: PackedFloat32Array = run.s
+	if pts.size() < 2: return
+	var lake := -INF
+	for q in mini(pts.size(), 12):
+		var k := clampi(int(round(pts[q].y)), 0, SIZE - 1) * SIZE + clampi(int(round(pts[q].x)), 0, SIZE - 1)
+		if water_kind[k] == 2: lake = maxf(lake, _drawn_level(pts[q], k))
+	if lake == -INF: return
+	var cap := lake
+	for q in s.size():
+		if s[q] >= cap: break
+		s[q] = cap
+		cap -= 0.08
+	run.s = s
+
+## Coarse levels follow the drawn water (lilies, encounters, spawn checks).
+func _coarse_from_fine() -> void:
+	var nw := NO_WATER + 1.0
+	for j in SIZE:
+		for i in SIZE:
+			var k := j * SIZE + i
+			if water_kind[k] != 2 and water_kind[k] != 3: continue
+			var fw := fine_water[j * FINE * FS + i * FINE]
+			if fw > nw: water[k] = fw
+
+## Carry a river on past its last point until it's inside the sea, lake or
+## river it ends in: each step heads for the lowest ground ahead (so it
+## finds the water even when that isn't straight on), its level easing down
+## to that water's, never uphill. _water_field cuts its bed, so the surfaces
+## meet.
+func _extend_mouth(run: Dictionary) -> void:
+	var pts: PackedVector2Array = run.pts
+	var s: PackedFloat32Array = run.s
+	var ws: PackedFloat32Array = run.w
+	var own: int = run.body
+	var m := pts.size()
+	if m < 3: return
+	var e := pts[m - 1]
+	var dir := (e - pts[maxi(m - 7, 0)]).normalized()
+	# What it runs into: the first other water ahead (sea, lake or river).
+	var target := -1.0
+	var kind := 0
+	for i in range(0, 25):
+		var q := e + dir * 0.5 * i
+		if q.x < 1 or q.y < 1 or q.x >= SIZE - 1 or q.y >= SIZE - 1: break
+		var k := int(q.y) * SIZE + int(q.x)
+		if heights[k] < 0.0 or water_kind[k] == 1:
+			target = 0.0
+			kind = 1
+			break
+		if water_kind[k] == 2 or (water_kind[k] == 3 and body_id[k] != own):
+			target = _drawn_level(q, k)
+			kind = water_kind[k]
+			break
+	if target < 0.0:
+		target = 0.0   # nothing ahead: make for the sea, downhill
+		kind = 1
+	target = maxf(target, 0.0)
+	for q in range(m - 1, -1, -1):   # never end below what it runs into
+		if s[q] >= target: break
+		s[q] = target
+	var lvl := s[m - 1]
+	var p := e
+	var inside := 0
+	for i in 60:
+		if _inside_water(p, kind, own, target): inside += 1
+		else: inside = 0
+		if inside >= 3: break
+		var best := p + dir * 0.5
+		var bh := INF
+		for a in [0.0, -0.35, 0.35, -0.7, 0.7, -1.05, 1.05]:
+			var c := p + dir.rotated(a) * 0.5
+			if c.x < 1 or c.y < 1 or c.x >= SIZE - 1 or c.y >= SIZE - 1: continue
+			var h := height_at(c.x, c.y) + absf(a) * 0.15   # straight on when it's a tie
+			if h < bh:
+				bh = h
+				best = c
+		if bh == INF: break
+		dir = (best - p).normalized()
+		p = best
+		lvl = maxf(target, lvl - 0.25)
+		pts.append(p)
+		s.append(lvl)
+		ws.append(ws[m - 1])
+	if kind == 1:
+		# Over ground at or below sea level the river IS the sea: its level is
+		# 0 from the first such point on, easing up from there going upstream
+		# (it stood a metre above the sea over the beach, a sheet with an edge).
+		var q0 := -1
+		for q in pts.size():
+			if height_at(pts[q].x, pts[q].y) < 0.05:
+				q0 = q
+				break
+		if q0 >= 0:
+			for q in range(q0, s.size()): s[q] = 0.0
+			var cap := 0.0
+			for q in range(q0 - 1, -1, -1):
+				cap += 0.1
+				if s[q] <= cap: break
+				s[q] = cap
+	run.pts = pts
+	run.s = s
+	run.w = ws
+
+func _inside_water(p: Vector2, kind: int, own: int, target: float) -> bool:
+	var k := int(p.y) * SIZE + int(p.x)
+	if kind == 1: return height_at(p.x, p.y) < -0.3
+	if kind == 2: return water_kind[k] == 2
+	return water_kind[k] == 3 and body_id[k] != own and absf(water[k] - target) < 0.3
+
 ## A fall's shape: share of the drop done at share h of the way across.
 ## Inverse of h(v) = (sqrt(v) + 1 - sqrt(1 - v)) / 2, which leaves the lip
 ## level, is steep in the middle and comes out level at the foot.
@@ -1250,7 +1544,7 @@ func wet_at(x: float, z: float) -> bool:
 	var fi := clampi(int(round(x * FINE)), 0, FS - 1)
 	var fj := clampi(int(round(z * FINE)), 0, FS - 1)
 	var f := fj * FS + fi
-	if water2 and water_kind[clampi(int(z), 0, SIZE - 1) * SIZE + clampi(int(x), 0, SIZE - 1)] == 3: return true
+	if water2 and not t2 and water_kind[clampi(int(z), 0, SIZE - 1) * SIZE + clampi(int(x), 0, SIZE - 1)] == 3: return true
 	return fine_water[f] > fine_heights[f] - 0.05
 
 # --- Colour ---------------------------------------------------------------
@@ -2862,6 +3156,13 @@ func surface_at(x: float, z: float) -> float:
 	var g := height_at(x, z)
 	if x < 0 or z < 0 or x > SIZE - 1 or z > SIZE - 1: return maxf(g, tide)
 	var k := clampi(int(round(z)), 0, SIZE - 1) * SIZE + clampi(int(round(x)), 0, SIZE - 1)
+	if t2:
+		# v2: the water as drawn (rivers, mouths and lakes all live in the
+		# fine grid now).
+		var fw := fine_water[clampi(int(round(z * FINE)), 0, FS - 1) * FS + clampi(int(round(x * FINE)), 0, FS - 1)]
+		if fw > NO_WATER + 1.0: return maxf(g, fw)
+		if int(water_kind[k]) == 1: return maxf(g, tide + water[k])
+		return g
 	match int(water_kind[k]):
 		1: return maxf(g, tide + water[k])
 		2, 3: return maxf(g, water[k])

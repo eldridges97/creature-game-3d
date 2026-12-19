@@ -71,6 +71,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 	var verts := PackedVector3Array()
 	var idx := PackedInt32Array()
 	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()   # x: depth to the (carved) bed here
 	var map := {}
 	var wet_v := PackedByteArray()
 	for j in range(j0, j1):
@@ -79,12 +80,15 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 			var corners := [k, k + 1, k + s, k + s + 1]
 			if (fl[k] == 1) != lava: continue
 			# New water: rivers are strips (river_arrays), not grid.
-			if gen.water2 and not lava and gen.water_kind[mini(j / 2, SZ - 1) * SZ + mini(i / 2, SZ - 1)] == 3: continue
+			if gen.water2 and not lava and not gen.t2 and gen.water_kind[mini(j / 2, SZ - 1) * SZ + mini(i / 2, SZ - 1)] == 3: continue
 			var wet := false
 			for c in corners:
 				if fw[c] > NW and fw[c] > fh[c] - 0.05:
 					wet = true
 			if not wet: continue
+			# v2: where the sea plane already covers it (sea floor under water
+			# at sea level), leave it to the sea: two sheets there showed a seam.
+			pass
 			var ids := []
 			for c in corners:
 				if not map.has(c):
@@ -104,6 +108,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 						y = fh[c] - 0.1
 						if top > NW: y = clampf(y, top - 0.3, top)
 					verts.append(Vector3(cx * step, y, cy * step))
+					uvs.append(Vector2(y - fh[c], 1.0 if fw[c] > NW else 2.0))   # y: 2 at a dry edge corner
 					wet_v.append(1 if fw[c] > NW else 0)
 					# River current for the water shader (0.5 = still).
 					var ck := clampi(int(round(cy * step)), 0, SZ - 1) * SZ + clampi(int(round(cx * step)), 0, SZ - 1)
@@ -115,7 +120,15 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 					for o in ([] if bid >= 0 else [0, 3, -3, 3 * SZ, -3 * SZ]):
 						var g: int = gid[clampi(ck + o, 0, gid.size() - 1)]
 						if g == SWM or g == SWG: sw = 1.0
-					cols.append(Color(0.5 + 0.5 * fv.x, 0.5 + 0.5 * fv.y, sw))
+					# v2: white water where the surface itself falls away
+					# (from wet neighbours only: a dry bank corner isn't a fall).
+					var stp := 0.0
+					if gen.t2 and fw[c] > NW:
+						for o in [1, -1, s, -s]:
+							var q2: int = c + o
+							if q2 >= 0 and q2 < fw.size() and fw[q2] > NW: stp = maxf(stp, absf(fw[c] - fw[q2]) / step)
+						stp = smoothstep(0.6, 1.6, stp)
+					cols.append(Color(0.5 + 0.5 * fv.x, 0.5 + 0.5 * fv.y, sw, stp))
 				ids.append(map[c])
 			# Split along the flatter diagonal. Steep water between wet points is
 			# a fall: left out here (rivers and falls are strips, river_arrays).
@@ -124,6 +137,10 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 				var ya: float = verts[ids[t[0]]].y
 				var yb: float = verts[ids[t[1]]].y
 				var yc: float = verts[ids[t[2]]].y
+				# v2: one sheet, falls and rapids included (no gaps between pieces).
+				if gen.t2 and not lava:
+					idx.append_array([ids[t[0]], ids[t[1]], ids[t[2]]])
+					continue
 				if maxf(ya, maxf(yb, yc)) - minf(ya, minf(yb, yc)) > 0.45: continue
 				# Water tilted between wet points is a rapid or fall (drawn as
 				# a fall sheet): leave it out, it showed as glassy facets.
@@ -140,6 +157,7 @@ static func water_arrays(gen: IslandGen, ci: int, cj: int, lava := false) -> Arr
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_COLOR] = cols
 	arrays[Mesh.ARRAY_INDEX] = idx
 	return arrays

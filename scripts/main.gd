@@ -739,7 +739,18 @@ func _build_world() -> void:
 	# Ground height texture: the sea and lakes read their depth from it.
 	var img := Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RF, gen.heights.to_byte_array())
 	var ground_tex := ImageTexture.create_from_image(img)
-	sea_mat.set_shader_parameter("ground", ground_tex)
+	if gen.t2:
+		# v2: the sea reaches as far as the carved ground (river mouths cut
+		# below the 1 m map), so it meets the river water instead of
+		# stopping short with a hard edge.
+		# At the 0.5 m grid itself (a 1 m map drew its shore in steps).
+		var F := IslandGen.FS
+		var fimg := Image.create_from_data(F, F, false, Image.FORMAT_RF, gen.fine_heights.to_byte_array())
+		fimg.convert(Image.FORMAT_RH)
+		sea_mat.set_shader_parameter("ground", ImageTexture.create_from_image(fimg))
+		sea_mat.set_shader_parameter("res", float(IslandGen.FINE))
+	else:
+		sea_mat.set_shader_parameter("ground", ground_tex)
 	sea_mat.set_shader_parameter("smooth_r", 2.0 if gen.t2 else 0.0)
 	var inland := ShaderMaterial.new()
 	inland.shader = load("res://shaders/water_inland.gdshader")
@@ -756,7 +767,7 @@ func _build_world() -> void:
 		world_root.add_child(wmi)
 	built_water.clear()
 	# Rivers, falls included: one strip each (TerrainBuilder.river_arrays).
-	var ra := TerrainBuilder.river_arrays(gen)
+	var ra := TerrainBuilder.river_arrays(gen) if not gen.t2 else [[]]   # v2: rivers are in the one water sheet
 	if not ra[0].is_empty():
 		var rmesh := ArrayMesh.new()
 		rmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, ra[0])
@@ -771,7 +782,12 @@ func _build_world() -> void:
 		world_root.add_child(rmi)
 	if gen.t2:
 		var fall_out: Array = []
-		var fa := TerrainBuilder.fall_arrays(gen, fall_out)
+		var fa := []   # v2: falls are in the one water sheet; mist at each foot
+		for f in gen.falls:
+			# As drawn: a fall whose foot was raised to a lake's level is gone.
+			var foot_y := gen.surface_at(f[1].x, f[1].z)
+			var drop: float = gen.surface_at(f[0].x, f[0].z) - foot_y
+			if drop >= 1.5: fall_out.append([Vector3(f[1].x, foot_y, f[1].z), f[2], f[3], drop])
 		for mi in fall_out:
 			world_root.add_child(_mist3d(mi[0], mi[1], mi[2], mi[3]))
 			if mi[3] > 7.0: world_root.add_child(_mist3d(mi[0] + Vector3(0, mi[3] * 0.3, 0), mi[1], mi[2], mi[3], true))

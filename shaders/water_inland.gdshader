@@ -11,6 +11,10 @@ global uniform float daylight;
 varying vec3 wpos;
 varying vec2 cur;
 varying float swamp;
+varying float whitew;
+varying float vdepth;   // true depth from the mesh (UV.y = 1 marks it given)
+varying float has_d;
+varying float edge;   // 1 at the sheet's dry edge corners   // v2: rapids and falls (from the water's own slope)
 
 float ground_h(vec2 w) {
 	vec2 c = clamp(w, vec2(0.0), vec2(size - 1.001));
@@ -45,12 +49,16 @@ void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	cur = COLOR.rg * 2.0 - 1.0;
 	swamp = COLOR.b;
+	vdepth = UV.x;
+	has_d = UV.y;
+	edge = clamp(UV.y - 1.0, 0.0, 1.0);
+	whitew = COLOR.a < 0.999 ? COLOR.a : 0.0;   // old meshes leave alpha at 1
 }
 
 void fragment() {
 	vec2 p = wpos.xz;
 	float gh = ground_h(p);
-	float depth = wpos.y - gh;
+	float depth = has_d > 0.5 ? vdepth : wpos.y - gh;   // the carved bed, not the coarse ground
 	float spd = length(cur);
 	float flowing = smoothstep(0.1, 0.4, spd);
 	vec2 dir = spd > 0.05 ? cur / spd : normalize(vec2(1.0, 0.35));
@@ -84,14 +92,37 @@ void fragment() {
 	if (wpos.y < 0.45) {
 		float sea_near = min(min(ground_h(p + vec2(3.0, 0.0)), ground_h(p - vec2(3.0, 0.0))), min(ground_h(p + vec2(0.0, 3.0)), ground_h(p - vec2(0.0, 3.0))));
 		to_sea = sea_near < 0.0 ? 1.0 - smoothstep(0.04, 0.45, wpos.y) : 0.0;
+		// Over the sea floor itself it gives way to the sea, softly (a hard
+		// mesh edge showed where the river water stopped).
+		float bed = has_d > 0.5 ? wpos.y - vdepth : gh;   // the carved bed (banks raised the coarse one)
+		// Where the bed is below sea level the sea plane is right there at 0:
+		// as this water comes down to it, it hands over to the sea.
+		to_sea = max(to_sea, smoothstep(0.05, -0.15, bed) * (1.0 - smoothstep(0.03, 0.4, wpos.y)));
+	}
+	if (has_d > 0.5) {
+		// Over the sea floor the sheet's edge fades out rather than ending
+		// in a line over the sea.
+		float bed2 = wpos.y - vdepth;
+		to_sea = max(to_sea, smoothstep(0.05, -0.15, bed2) * smoothstep(0.0, 0.9, edge));
 	}
 	// Soft foam lapping on gentle banks (not at the foot of a wall).
-	float slope = depth < 0.25 ? abs(ground_h(p + vec2(0.5, 0.0)) - gh) + abs(ground_h(p + vec2(0.0, 0.5)) - gh) : 9.0;
+	float slope = (depth < 0.25 && has_d < 0.5) ? abs(ground_h(p + vec2(0.5, 0.0)) - gh) + abs(ground_h(p + vec2(0.0, 0.5)) - gh) : 9.0;
 	float lap = 0.05 + 0.04 * sin(TIME * 1.3 + vnoise(p * 0.6) * 6.28);
 	float foam = (1.0 - smoothstep(lap * 0.4, lap + 0.08, depth)) * (1.0 - smoothstep(0.4, 0.8, slope)) * (1.0 - to_sea);
 	foam *= 0.6 + 0.4 * vnoise(p * 3.0 + TIME * 0.3);
 	col = mix(col, vec3(0.96, 1.0, 1.0), foam);
 	a = mix(a, 0.95, foam);
+	// Steep water (rapids, falls): white water streaming down the slope.
+	vec3 gn = normalize(cross(dFdy(wpos), dFdx(wpos)));
+	float steep = whitew;
+	if (steep > 0.0) {
+		vec2 down = length(gn.xz) > 0.001 ? normalize(gn.xz) * sign(gn.y) : dir;
+		vec2 q = vec2(dot(p, vec2(-down.y, down.x)), dot(p, down) + wpos.y);
+		float streak = vnoise(vec2(q.x * 3.0, q.y * 0.6 - TIME * 3.0)) * 0.6 + vnoise(vec2(q.x * 7.0, q.y * 1.4 - TIME * 4.5)) * 0.4;
+		vec3 white = mix(vec3(0.72, 0.86, 0.94), vec3(0.98, 1.0, 1.0), smoothstep(0.35, 0.75, streak));
+		col = mix(col, white, steep);
+		a = mix(a, 0.97, steep);
+	}
 	ALBEDO = col * daylight;
 	ALPHA = a * (1.0 - to_sea);
 }
