@@ -1424,7 +1424,7 @@ func _ground() -> void:
 	strip_id = gs[1]
 	if spire.x >= 0:
 		for k in SIZE * SIZE:
-			if zone[k] == ZONE.SPIRE: strip_id[k] = {"articuno": 3, "zapdos": 7, "moltres": 6}[spire_bird]
+			if zone[k] == ZONE.SPIRE: strip_id[k] = {"articuno": 3, "zapdos": 6, "moltres": 8}[spire_bird]   # 8: obsidian (v2 rock only); zapdos bare dark rock, no moss
 
 ## Glaciers (old game's): on cold islands, two or three tongues of blue
 ## ice flowing from the snowy heights down to the sea.
@@ -2344,7 +2344,7 @@ func _spire_plan() -> void:
 				var ok := true
 				for b in spire_lava:
 					if absf(angle_difference(a, float(b[1]))) < 0.75: ok = false
-				if ok: spire_lava.append([spire, a, spire_r + 0.5])
+				if ok: spire_lava.append([spire, a, spire_r + 0.5, r.randf() * TAU])
 			spire_isle.append([spire, r.randf_range(36.0, 42.0) * S, r.randf_range(1.0, 1.12), r.randf() * TAU, 0.2])
 			for lf in spire_lava:
 				var dir := Vector2.from_angle(float(lf[1]))
@@ -2355,7 +2355,7 @@ func _spire_plan() -> void:
 			spire_isle.append([vc, r.randf_range(26.0, 32.0) * S, r.randf_range(1.0, 1.3), r.randf() * TAU, 0.22])
 			spire_massifs.append([vc, r.randf_range(4.0, 5.5) * S, r.randf_range(18.0, 24.0)])
 			for t in 2:
-				spire_lava.append([vc, vd.angle() + r.randf_range(-1.3, 1.3), 4.0 * S])
+				spire_lava.append([vc, vd.angle() + r.randf_range(-1.3, 1.3), 4.0 * S, r.randf() * TAU])
 	var want_peaks: int = {"zapdos": 24, "articuno": 22, "moltres": 22}[spire_bird]
 	for t in 1200:
 		if spire_peaks.size() >= want_peaks: break
@@ -2412,6 +2412,15 @@ func _spire_plan() -> void:
 			if levels[k] > -0.6 and h < 0.5: continue   # never cut into the world's own land
 			zone[k] = ZONE.SPIRE
 			levels[k] = h / LEVEL_H if h > 0.0 else h / 3.0
+
+## A lava flow's sideways wander at distance along from its source.
+func lava_wobble(lf: Array, along: float) -> float:
+	return sin(along * 0.12 + float(lf[3])) * 2.5 + sin(along * 0.31 + float(lf[3]) * 2.0) * 0.8
+
+## A lava pool's ragged edge: radius toward angle ang.
+func pool_r(q: Array, ang: float) -> float:
+	var c: Vector2 = q[0]
+	return float(q[1]) * (1.0 + 0.28 * _spire_noise.get_noise_2d(cos(ang) * 5.0 + c.x, sin(ang) * 5.0 + c.y))
 
 ## How far inside the landmark's island a point is: 0 at the coast, 1 at a
 ## lobe's heart, below 0 out at sea.
@@ -2492,15 +2501,18 @@ func _spire_h(p: Vector2) -> float:
 		# the crater.
 		for lf in spire_lava:
 			var lc: Vector2 = lf[0]
-			var ld := p.distance_to(lc)
-			var ad := absf(angle_difference((p - lc).angle(), float(lf[1]))) * ld
-			if ld > float(lf[2]) + 0.5 and h > 0.6: h -= 1.6 * smoothstep(2.6, 0.5, ad)
+			var ldir := Vector2.from_angle(float(lf[1]))
+			var along := (p - lc).dot(ldir)
+			if along < float(lf[2]) + 0.5: continue
+			var ad := absf(ldir.cross(p - lc) - lava_wobble(lf, along))
+			if h > 0.6: h -= 1.6 * smoothstep(2.8, 0.6, ad)
 		if d > spire_r - 1.0 and d < spire_r + 3.5:
 			h = maxf(h, 26.0 + 5.0 * pow(rg, 1.5) * smoothstep(spire_r - 1.0, spire_r + 0.5, d) * smoothstep(spire_r + 3.5, spire_r + 1.5, d))
 	# Lava pool basins: a flat floor and a low rim, so none spills downhill.
 	for q in spire_pools:
 		var qd := p.distance_to(q[0])
-		var qr: float = q[1]
+		if qd > float(q[1]) * 1.3 + 3.0: continue
+		var qr := pool_r(q, (p - q[0]).angle())
 		var fl: float = q[2]
 		if qd < qr: h = fl
 		elif qd < qr + 1.0: h = fl + 0.7

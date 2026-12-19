@@ -102,6 +102,7 @@ void fragment() {
 	}
 	col *= 1.0 - 0.25 * wetness;
 	vec3 fn = normalize(cross(dFdy(wpos), dFdx(wpos)));
+	float glass = 0.0;
 	// Rock from the smooth normal: a per-triangle test turned diagonal
 	// cliff edges into a zigzag and left lone diamonds on small banks.
 	vec3 sn = normalize(wnrm);
@@ -143,9 +144,10 @@ void fragment() {
 		// East-facing faces a touch darker, as in the painted build.
 		rock *= (sn.x > 0.3 ? 0.88 : 1.0);
 		col = mix(col, rock, steep);
+		glass = step(7.5, s) * steep * rock_v2;
 	}
 	col *= ao * tint * (1.0 - depth_dark * clamp(-wpos.y / 1.3, 0.0, 1.0));
 	ALBEDO = col;
-	ROUGHNESS = 1.0;
-	SPECULAR = 0.0;
+	ROUGHNESS = mix(1.0, 0.18, glass);   // obsidian shines
+	SPECULAR = 0.6 * glass;
 }

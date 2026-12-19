@@ -28,6 +28,6 @@ void fragment() {
 	float a = smoothstep(0.0, 0.35, body + (n - 0.5) * 0.9);
 	float light = smoothstep(-0.7, 0.8, -c.y + (n - 0.5) * 0.8);   // UV.y grows downward
 	vec3 col = mix(under_col, top_col, light) * (0.45 + 0.55 * daylight);
-	ALBEDO = col;
-	ALPHA = a * density * smoothstep(10.0, 35.0, length(VERTEX));
+	ALBEDO = col * COLOR.rgb;
+	ALPHA = a * COLOR.a * density * smoothstep(10.0, 35.0, length(VERTEX));
 }

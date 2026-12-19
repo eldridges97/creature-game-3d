@@ -20,6 +20,7 @@ vec3 rock_col(float s) {
 	if (i == 3) return vec3(0.55, 0.74, 0.90);   // glacier ice
 	if (i == 5) return vec3(0.66, 0.40, 0.30);
 	if (i == 6) return vec3(0.25, 0.23, 0.24);
+	if (i == 8) return vec3(0.075, 0.065, 0.09);   // obsidian
 	return vec3(0.44, 0.45, 0.44);
 }
 // Rock varies from place to place: x tone (dark .. light), y smooth (0
@@ -61,6 +62,15 @@ vec3 rock_face(vec2 uv, float s, float lit, vec3 wp) {
 	c *= 1.0 + 0.14 * top_edge;
 	c = mix(c, base * 0.26, smoothstep(0.07, 0.02, v1.x));   // deep joints
 	c = mix(c, base * 0.7, smoothstep(0.04, 0.015, v2.x) * mix(0.45, 0.1, rv.y));   // fine cracks
+	if (s > 7.5) {
+		// Obsidian: glassy black in big conchoidal flakes, each flake's
+		// edge a sharp bright glint, a violet sheen across the faces.
+		vec2 fv = vor(q * 0.28 + 2.0);
+		float sheen = smoothstep(0.45, 0.95, vnoise(q * 0.35 + wp.y * 0.2));
+		vec3 o = base * (0.75 + 0.45 * fv.y) + vec3(0.05, 0.04, 0.08) * sheen * lit;
+		o += vec3(0.5, 0.5, 0.58) * smoothstep(0.035, 0.0, fv.x) * step(0.55, fv.y) * lit;
+		return o;
+	}
 	// Lichen: pale specks on light rock.
 	float li = step(0.93, hash(floor(q * 8.0) + 77.0)) * step(0.5, vnoise(q * 0.9 + 11.0));
 	c = mix(c, vec3(0.72, 0.74, 0.55), li * 0.25);

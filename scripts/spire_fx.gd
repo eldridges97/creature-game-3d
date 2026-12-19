@@ -17,6 +17,7 @@ var rng := RandomNumberGenerator.new()
 var cloud: Node3D
 var main_ref: Node
 var gloom_col := Color()
+var calmed := false     # the bird's caught: its storm or blizzard is over
 
 func build(g: IslandGen, main: Node) -> void:
 	gen = g
@@ -31,6 +32,20 @@ func build(g: IslandGen, main: Node) -> void:
 
 func _y(p: Vector2) -> float:
 	return gen.height_at(p.x, p.y)
+
+## The summit hatch (the cave's top mouth), centre of its cell.
+func _hatch() -> Vector2:
+	for i in gen.caves.size():
+		if gen.cave_sys[i] == 1000 and gen.cave_ground[i]: return Vector2(gen.caves[i]) + Vector2(0.5, 0.5)
+	return gen.spire
+
+## Clear of the summit's walkway: the hatch, the nest, and the path between.
+func _clear_of_path(p: Vector2, wide := 1.6) -> bool:
+	var a := _hatch()
+	var b := gen.spire_nest
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.001), 0.0, 1.0)
+	return p.distance_to(a + ab * t) > wide and p.distance_to(a) > 3.0 and p.distance_to(b) > 2.6
 
 # --- Storm Peak --------------------------------------------------------------
 
@@ -89,8 +104,18 @@ func _process(delta: float) -> void:
 		var pl: Node3D = main_ref.player
 		var ck = main_ref.clock
 		if pl != null and ck != null:
+			var live: bool = main_ref.legends == null or main_ref.legends.spire_live()
+			if not live and not calmed:
+				# Caught: the storm, blizzard or pall clears (the volcano still smokes).
+				calmed = true
+				for c in get_children():
+					if not c.has_meta("weather"): continue
+					c.visible = false
+					if c is CPUParticles3D: c.emitting = false
+				if bolts != null: bolts.clear_surfaces()
+				bolts = null
 			var d := Vector2(pl.global_position.x, pl.global_position.z).distance_to(gen.spire)
-			ck.gloom = smoothstep(250.0 * gen.spire_scale, 110.0 * gen.spire_scale, d)
+			ck.gloom = 0.0 if calmed else smoothstep(250.0 * gen.spire_scale, 110.0 * gen.spire_scale, d)
 			ck.gloom_col = gloom_col
 	if cloud != null: cloud.rotation.y += delta * 0.03
 	if bolts == null: return
@@ -205,6 +230,7 @@ func _storm_rain() -> void:
 	rain.mesh = q
 	rain.visibility_aabb = AABB(Vector3(-110, -80, -110), Vector3(220, 90, 220))
 	cloud.add_child(rain)
+	cloud.set_meta("weather", true)
 
 # --- Frozen Spire --------------------------------------------------------------
 
@@ -220,6 +246,30 @@ func _ice() -> void:
 		var o := back + Vector2.from_angle(TAU * i / 6.0 + rng.randf_range(-0.3, 0.3)) * rng.randf_range(2.0, 3.6)
 		var tilt := Vector3(rng.randf_range(-0.35, 0.35), 0, rng.randf_range(-0.35, 0.35))
 		Props3D._crystal_st(st, rng.randf_range(1.0, 1.9), rng.randf_range(6.0, 13.0), tilt, Transform3D(Basis(), Vector3(o.x, y0, o.y)))
+	# The summit: a field of ice spikes and frozen rocks, the walkway from
+	# the hatch to the nest left clear.
+	var rk := SurfaceTool.new()
+	rk.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var top_r := gen.spire_r - 1.0
+	var placed := 0
+	for i in 400:
+		if placed >= 110: break
+		var p := gen.spire + Vector2.from_angle(rng.randf() * TAU) * sqrt(rng.randf()) * top_r
+		if not _clear_of_path(p): continue
+		if p.distance_to(back) < 4.0: continue
+		var y := _y(p) - 0.2
+		if rng.randf() < 0.72:
+			var tilt := Vector3(rng.randf_range(-0.45, 0.45), 0, rng.randf_range(-0.45, 0.45))
+			Props3D._crystal_st(st, rng.randf_range(0.25, 0.8), rng.randf_range(1.0, 4.5), tilt, Transform3D(Basis(), Vector3(p.x, y, p.y)))
+		else:
+			var w := rng.randf_range(0.5, 1.3)
+			Props3D._rock_st(rk, rng, 1.0, "block", Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, w * 0.7, w)), Vector3(p.x, y + w * 0.3, p.y)), false)
+		placed += 1
+	rk.generate_normals()
+	var rmi := MeshInstance3D.new()
+	rmi.mesh = rk.commit()
+	rmi.material_override = RockForms.mat(3)
+	add_child(rmi)
 	# Shards along the tier edges and on the ice peaks.
 	var masses: Array = [[gen.spire, gen.spire_r]]
 	for ms in gen.spire_massifs: masses.append([ms[0], ms[1]])
@@ -309,7 +359,63 @@ func _snow_clouds() -> void:
 			var o: Vector2 = ms[0] + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(6.0, 16.0)
 			var w := rng.randf_range(10.0, 18.0)
 			xs.append(Transform3D(Basis.from_scale(Vector3(w, w * 0.5, 1)), Vector3(o.x, float(ms[2]) * rng.randf_range(0.55, 0.9), o.y)))
-	add_child(cloud_bank(xs, Color(0.95, 0.97, 1.0), Color(0.58, 0.64, 0.74), 0.7))
+	var sb := cloud_bank(xs, Color(0.95, 0.97, 1.0), Color(0.58, 0.64, 0.74), 0.7)
+	sb.set_meta("weather", true)
+	add_child(sb)
+	# The blizzard: snow driven sideways on a howling wind across the island.
+	var sn := CPUParticles3D.new()
+	sn.position = Vector3(gen.spire.x, 18.0, gen.spire.y)
+	sn.amount = 1400
+	sn.lifetime = 2.2
+	sn.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	sn.emission_box_extents = Vector3(90, 16, 90) * gen.spire_scale
+	sn.direction = Vector3(1, -0.25, 0.35)
+	sn.spread = 10.0
+	sn.initial_velocity_min = 16.0
+	sn.initial_velocity_max = 24.0
+	sn.gravity = Vector3(0, -2.0, 0)
+	var sq := QuadMesh.new()
+	sq.size = Vector2(0.5, 0.12)
+	var smm := StandardMaterial3D.new()
+	smm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	smm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	smm.albedo_color = Color(1, 1, 1, 0.75)
+	smm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	sq.material = smm
+	sn.mesh = sq
+	sn.visibility_aabb = AABB(Vector3(-130, -30, -130), Vector3(260, 60, 260))
+	sn.set_meta("weather", true)
+	add_child(sn)
+	# Drifting snow haze low over the ice, streaming the same way.
+	var hz := CPUParticles3D.new()
+	hz.position = Vector3(gen.spire.x, 6.0, gen.spire.y)
+	hz.amount = 50
+	hz.lifetime = 6.0
+	hz.preprocess = 6.0
+	hz.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	hz.emission_box_extents = Vector3(70, 6, 70) * gen.spire_scale
+	hz.direction = Vector3(1, 0, 0.35)
+	hz.spread = 5.0
+	hz.initial_velocity_min = 10.0
+	hz.initial_velocity_max = 14.0
+	hz.gravity = Vector3.ZERO
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0))
+	ramp.add_point(0.3, Color(1, 1, 1, 0.55))
+	ramp.set_color(ramp.get_point_count() - 1, Color(1, 1, 1, 0))
+	hz.color_ramp = ramp
+	var hq := QuadMesh.new()
+	hq.size = Vector2(16, 6)
+	var hm := ShaderMaterial.new()
+	hm.shader = load("res://shaders/cloud_bb.gdshader")
+	hm.set_shader_parameter("top_col", Color(1, 1, 1))
+	hm.set_shader_parameter("under_col", Color(0.8, 0.85, 0.92))
+	hm.set_shader_parameter("density", 0.6)
+	hq.material = hm
+	hz.mesh = hq
+	hz.visibility_aabb = AABB(Vector3(-130, -20, -130), Vector3(260, 40, 260))
+	hz.set_meta("weather", true)
+	add_child(hz)
 
 ## Aurora curtains over the glacier: faint by day, bright at night.
 func _aurora() -> void:
@@ -355,18 +461,19 @@ func _fire(main: Node) -> void:
 		var d0 := d
 		var rows := 0
 		var foot := Vector3.ZERO
-		var wob := rng.randf() * 10.0
 		while d < d0 + 80.0:
-			var c := src + dir * d + side * sin(d * 0.12 + wob) * 2.5
+			var c := src + dir * d + side * gen.lava_wobble(lf, d)
 			var y := _y(c)
 			if y < 0.05: break
 			var w := 1.0 + 1.6 * clampf((d - d0) / 40.0, 0.0, 1.0)
-			for e in 3:
-				var p := c + side * w * float(e - 1)
-				v.append(Vector3(p.x, maxf(_y(p), y) + 0.07, p.y))
+			# Five across, each hugging the gully floor but never climbing its
+			# sides (no twisted sheets).
+			for e in 5:
+				var p := c + side * w * (float(e) - 2.0) * 0.5
+				v.append(Vector3(p.x, clampf(_y(p), y - 0.3, y + 0.25) + 0.08, p.y))
 			if rows > 0:
-				var b := (rows - 1) * 3
-				for e in 2: idx.append_array([b + e, b + e + 1, b + e + 4, b + e, b + e + 4, b + e + 3])
+				var b := (rows - 1) * 5
+				for e in 4: idx.append_array([b + e, b + e + 1, b + e + 6, b + e, b + e + 6, b + e + 5])
 			rows += 1
 			foot = Vector3(c.x, 0.1, c.y)
 			d += 0.5
@@ -392,46 +499,25 @@ func _fire(main: Node) -> void:
 		var mid := src + dir * (d0 + d) * 0.5
 		gl.position = Vector3(mid.x, _y(mid) + 3.0, mid.y)
 		add_child(gl)
-	# Smoke from the crater: dark puffs billowing up and drifting.
-	var p := CPUParticles3D.new()
-	p.position = Vector3(gen.spire.x, 24.0, gen.spire.y)
-	p.amount = 70
-	p.lifetime = 7.0
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = gen.spire_r * 0.5
-	p.direction = Vector3(0.15, 1, 0)
-	p.spread = 18.0
-	p.initial_velocity_min = 2.5
-	p.initial_velocity_max = 4.5
-	p.gravity = Vector3(0.4, 0.3, 0.1)
-	p.damping_min = 0.2
-	p.damping_max = 0.5
-	p.angular_velocity_min = -30.0
-	p.angular_velocity_max = 30.0
-	p.scale_amount_min = 3.0
-	p.scale_amount_max = 5.0
-	var sc := Curve.new()
-	sc.add_point(Vector2(0, 0.4))
-	sc.add_point(Vector2(1, 2.6))
-	p.scale_amount_curve = sc
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.95, 0.45, 0.15, 0.0))
-	ramp.add_point(0.08, Color(0.55, 0.35, 0.28, 0.7))
-	ramp.add_point(0.4, Color(0.28, 0.26, 0.27, 0.55))
-	ramp.set_color(ramp.get_point_count() - 1, Color(0.3, 0.3, 0.32, 0.0))
-	p.color_ramp = ramp
-	var sm := SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 0.9
-	sm.radial_segments = 8
-	sm.rings = 4
-	var m := ShaderMaterial.new()
-	var sh := Shader.new()
-	sh.code = "shader_type spatial;\nrender_mode blend_mix, depth_draw_never, cull_back, specular_disabled;\nvoid fragment() { float rim = clamp(dot(NORMAL, VIEW), 0.0, 1.0); ALBEDO = COLOR.rgb; ALPHA = COLOR.a * pow(rim, 1.4); }\n"
-	m.shader = sh
-	sm.material = m
-	p.mesh = sm
-	add_child(p)
+	# Heavy smoke from the crater and the vent: thick billows rising, lit
+	# orange from below, spreading into a dark pall downwind.
+	# From a fissure in the crater's back wall, clear of the nest and the
+	# camera above it.
+	var fis := gen.spire - gen.spire_land * (gen.spire_r + 1.5)
+	_plume(Vector3(fis.x, _y(fis) + 2.0, fis.y), 1.0)
+	for ms in gen.spire_massifs:
+		var c: Vector2 = ms[0]
+		_plume(Vector3(c.x, _y(c) + 1.0, c.y), 0.6)
+	var xs: Array = []
+	var wind := -gen.spire_land.rotated(0.4)   # drifts out to sea, away from the way in
+	for i in 90:
+		var t := rng.randf()
+		var o := gen.spire + wind * t * 110.0 + Vector2(-wind.y, wind.x) * rng.randf_range(-1, 1) * (12.0 + t * 30.0)
+		var w := rng.randf_range(22.0, 36.0) * (0.7 + t * 0.6)
+		xs.append(Transform3D(Basis.from_scale(Vector3(w, w * 0.6, 1)), Vector3(o.x, 52.0 + t * 10.0 + rng.randf_range(-4, 4), o.y)))
+	var pall := cloud_bank(xs, Color(0.3, 0.27, 0.27), Color(0.09, 0.07, 0.07), 0.6)
+	pall.set_meta("weather", true)
+	add_child(pall)
 	# Embers rising from the crater and the vent.
 	for src in [gen.spire] + gen.spire_massifs.map(func(m): return m[0]):
 		var em := CPUParticles3D.new()
@@ -458,8 +544,9 @@ func _fire(main: Node) -> void:
 	var bub := ShaderMaterial.new()
 	bub.shader = lava.shader
 	bub.set_shader_parameter("bubbles", true)
+	_crater_lava(bub)
 	for q in gen.spire_pools:
-		_pool(q[0], q[1], float(q[2]) + 0.35, bub)
+		_pool(q, float(q[2]) + 0.35, bub)
 	# The vent's crater holds a lava pool.
 	for ms in gen.spire_massifs:
 		var c: Vector2 = ms[0]
@@ -480,23 +567,30 @@ func _fire(main: Node) -> void:
 	glow.position = Vector3(gen.spire.x, 27.0, gen.spire.y)
 	add_child(glow)
 
-func _pool(c: Vector2, r: float, y: float, mat: Material) -> void:
+func _pool(q: Array, y: float, mat: Material) -> void:
+	var c: Vector2 = q[0]
+	var r: float = q[1]
+	# A ragged disc matching the basin's edge.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := 40
+	for k in n:
+		var a0 := TAU * k / n
+		var a1 := TAU * (k + 1) / n
+		st.add_vertex(Vector3(c.x, y, c.y))
+		st.add_vertex(Vector3(c.x + cos(a1) * (gen.pool_r(q, a1) + 0.3), y, c.y + sin(a1) * (gen.pool_r(q, a1) + 0.3)))
+		st.add_vertex(Vector3(c.x + cos(a0) * (gen.pool_r(q, a0) + 0.3), y, c.y + sin(a0) * (gen.pool_r(q, a0) + 0.3)))
+	st.generate_normals()
 	var disc := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = r + 0.3
-	cyl.bottom_radius = r + 0.3
-	cyl.height = 0.1
-	cyl.radial_segments = 24
-	disc.mesh = cyl
+	disc.mesh = st.commit()
 	disc.material_override = mat
-	disc.position = Vector3(c.x, y, c.y)
 	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(disc)
 	# No walking into it.
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	var sh := CylinderShape3D.new()
-	sh.radius = r
+	sh.radius = r * 0.8
 	sh.height = 3.0
 	cs.shape = sh
 	body.position = Vector3(c.x, y + 1.0, c.y)
@@ -536,3 +630,91 @@ func _pool(c: Vector2, r: float, y: float, mat: Material) -> void:
 	# Heat haze: a little smoke off the surface.
 	var sp: Node3D = main_ref._mist3d(Vector3(c.x, y, c.y), Vector2.ZERO, r * 0.6, 3.0)
 	add_child(sp)
+
+## A column of thick smoke billows: soft cloud quads that rise, swell and
+## drift, glowing orange low down.
+func _plume(at: Vector3, size: float) -> void:
+	var p := CPUParticles3D.new()
+	p.position = at
+	p.amount = int(46 * size) + 10
+	p.lifetime = 12.0
+	p.preprocess = 12.0
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 4.0 * size
+	var wd := -gen.spire_land.rotated(0.4) * 0.15
+	p.direction = Vector3(wd.x, 1, wd.y)
+	p.spread = 12.0
+	p.initial_velocity_min = 2.6
+	p.initial_velocity_max = 3.6
+	p.gravity = Vector3(wd.x * 2.5, 0.05, wd.y * 2.5)
+	p.damping_min = 0.05
+	p.damping_max = 0.12
+	p.scale_amount_min = 0.8
+	p.scale_amount_max = 1.2
+	var sc := Curve.new()
+	sc.add_point(Vector2(0, 0.35))
+	sc.add_point(Vector2(0.4, 1.0))
+	sc.add_point(Vector2(1, 1.9))
+	p.scale_amount_curve = sc
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1.0, 0.5, 0.2, 0.0))
+	ramp.add_point(0.06, Color(1.0, 0.55, 0.3, 0.95))
+	ramp.add_point(0.22, Color(0.55, 0.5, 0.5, 1.0))
+	ramp.set_color(ramp.get_point_count() - 1, Color(0.6, 0.58, 0.6, 0.0))
+	p.color_ramp = ramp
+	var q := QuadMesh.new()
+	q.size = Vector2(14, 11) * size
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/cloud_bb.gdshader")
+	m.set_shader_parameter("top_col", Color(0.42, 0.39, 0.39))
+	m.set_shader_parameter("under_col", Color(0.12, 0.1, 0.1))
+	m.set_shader_parameter("density", 0.95)
+	q.material = m
+	p.mesh = q
+	p.visibility_aabb = AABB(Vector3(-60, -10, -60), Vector3(120, 90, 120))
+	add_child(p)
+
+## The crater floor is a lake of lava round Moltres's nest, a rock walkway
+## from the hatch the only way across.
+func _crater_lava(mat: Material) -> void:
+	var cell := 0.5
+	var rr := gen.spire_r - 2.0
+	var floor_y := _y(gen.spire_nest)
+	var y := floor_y + 0.12
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var body := StaticBody3D.new()
+	add_child(body)
+	var n := int(rr / cell)
+	for j in range(-n, n + 1):
+		var run0 := -9999
+		for i in range(-n, n + 2):
+			var p := gen.spire + Vector2(i, j) * cell
+			var lava := i <= n and p.distance_to(gen.spire) < rr and _clear_of_path(p, 1.5) and absf(_y(p) - floor_y) < 0.6
+			if lava:
+				var x0 := p.x - cell * 0.5
+				var z0 := p.y - cell * 0.5
+				st.add_vertex(Vector3(x0, y, z0)); st.add_vertex(Vector3(x0 + cell, y, z0)); st.add_vertex(Vector3(x0 + cell, y, z0 + cell))
+				st.add_vertex(Vector3(x0, y, z0)); st.add_vertex(Vector3(x0 + cell, y, z0 + cell)); st.add_vertex(Vector3(x0, y, z0 + cell))
+				if run0 == -9999: run0 = i
+			elif run0 != -9999:
+				# A wall along each run of lava cells: no stepping in.
+				var cs := CollisionShape3D.new()
+				var bx := BoxShape3D.new()
+				bx.size = Vector3((i - run0) * cell, 3.0, cell)
+				cs.shape = bx
+				cs.position = Vector3(gen.spire.x + ((run0 + i - 1) * 0.5) * cell, floor_y + 1.5, gen.spire.y + j * cell)
+				body.add_child(cs)
+				run0 = -9999
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var gl := OmniLight3D.new()
+	gl.light_color = Color(1.0, 0.45, 0.12)
+	gl.omni_range = rr * 2.0
+	gl.light_energy = 1.6
+	gl.position = Vector3(gen.spire.x, floor_y + 3.0, gen.spire.y)
+	add_child(gl)

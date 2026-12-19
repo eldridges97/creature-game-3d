@@ -65,7 +65,8 @@ func _process(delta: float) -> void:
 		return
 	var b: Dictionary = BIRDS[bird()]
 	var p: Vector3 = main.player.global_position
-	var d := Vector2(p.x, p.z).distance_to(main.gen.spire)
+	# Radii grow with the landmark island (the old ones fit a lone pillar).
+	var d: float = Vector2(p.x, p.z).distance_to(main.gen.spire) / (1.6 * main.gen.spire_scale)
 	var on: bool = main.clock.season() == int(b.season)
 	if on and d < NEAR_R: main.clock.forced = b.near
 	elif on and d < FAR_R: main.clock.forced = b.far
