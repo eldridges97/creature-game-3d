@@ -339,55 +339,145 @@ func _magma_rooms(rng: RandomNumberGenerator, open: PackedByteArray) -> void:
 			open[c.y * W + c.x] = 0
 			rocks[c.y * W + c.x] = 1
 
-## Storm bands and lava drawn over the floor, boulders as sprites; lava
-## and boulders get their own bodies (they change).
+## Storm Peak: charged slate with glowing cracks, conductor crystals at the
+## ends and lightning across it when live. Caldera Nest: molten lava edged
+## with basalt, embers rising. Lava and boulders get bodies (they change).
+var band_rects: Array = []     # per band: Rect2 in cells
+var band_lights: Array = []
+var bolts: MeshInstance3D = null
+var bolt_t := 0.0
+var crusts := {}               # Caldera Nest: crusted-over lava cells -> node
+const LAVA_SH := preload("res://shaders/lava.gdshader")
+const CHARGED_SH := preload("res://shaders/charged_rock.gdshader")
+
 func _bird_props() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
 	if kind == KIND.STORM:
+		band_rects.clear()
+		band_lights.clear()
+		var gem := Props3D.gem_mat(Color(1.0, 0.86, 0.25))
 		for b in bands.size():
 			var st := SurfaceTool.new()
 			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var lo := Vector2(INF, INF)
+			var hi := Vector2(-INF, -INF)
 			for k in W * H:
 				if band[k] != b + 1: continue
 				var x := float(k % W)
 				var z := float(k / W)
-				for v in [Vector3(x, 0.05, z), Vector3(x + 1, 0.05, z), Vector3(x + 1, 0.05, z + 1), Vector3(x, 0.05, z), Vector3(x + 1, 0.05, z + 1), Vector3(x, 0.05, z + 1)]:
+				lo = lo.min(Vector2(x, z)); hi = hi.max(Vector2(x + 1, z + 1))
+				for v in [Vector3(x, 0.03, z), Vector3(x + 1, 0.03, z), Vector3(x + 1, 0.03, z + 1), Vector3(x, 0.03, z), Vector3(x + 1, 0.03, z + 1), Vector3(x, 0.03, z + 1)]:
+					st.set_normal(Vector3.UP)
 					st.add_vertex(v)
-			var m := StandardMaterial3D.new()
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			band_rects.append(Rect2(lo, hi - lo))
+			var m := ShaderMaterial.new()
+			m.shader = CHARGED_SH
 			var mi := MeshInstance3D.new()
 			mi.mesh = st.commit()
 			mi.material_override = m
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			root.add_child(mi)
 			band_mats.append(m)
+			# Conductor crystals at each end, half in the wall.
+			var cz := lo.y + (hi.y - lo.y) * 0.5
+			for ex in [lo.x - 0.05, hi.x + 0.05]:
+				var cm: Array = Props3D.crystal(1)
+				var ci := MeshInstance3D.new()
+				ci.mesh = cm[1]
+				ci.material_override = gem
+				ci.position = Vector3(ex, 0, cz)
+				ci.scale = Vector3.ONE * 0.45
+				ci.rotation.y = rng.randf() * TAU
+				root.add_child(ci)
+			var l := OmniLight3D.new()
+			l.light_color = Color(1.0, 0.95, 0.6)
+			l.omni_range = 6.0
+			l.light_energy = 0.0
+			l.position = Vector3((lo.x + hi.x) * 0.5, 1.2, cz)
+			root.add_child(l)
+			band_lights.append(l)
 		for n in ICE_ROOMS.size():
 			var l := OmniLight3D.new()
 			l.light_color = Color(0.75, 0.8, 1.0)
 			l.omni_range = 10.0
-			l.light_energy = 1.2
+			l.light_energy = 1.0
 			var rc := Vector2((ICE_ROOMS[n][0] as Rect2i).get_center())
 			l.position = Vector3(rc.x, 2.5, rc.y)
 			root.add_child(l)
+		bolts = MeshInstance3D.new()
+		bolts.mesh = ImmediateMesh.new()
+		var bm := StandardMaterial3D.new()
+		bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		bm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		bm.vertex_color_use_as_albedo = true
+		bolts.material_override = bm
+		bolts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(bolts)
 		tick(0.0)
 		return
-	var lm := StandardMaterial3D.new()
-	lm.albedo_color = Color(1.0, 0.35, 0.05)
-	lm.emission_enabled = true
-	lm.emission = Color(1.0, 0.4, 0.05)
-	lm.emission_energy_multiplier = 1.6
+	var lm := ShaderMaterial.new()
+	lm.shader = LAVA_SH
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
 	for c in lava.keys():
 		var q := PlaneMesh.new()
 		q.size = Vector2(1, 1)
 		var mi := MeshInstance3D.new()
 		mi.mesh = q
 		mi.material_override = lm
-		mi.position = Vector3(c.x + 0.5, 0.04, c.y + 0.5)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(c.x + 0.5, 0.03, c.y + 0.5)
 		mi.add_child(_cell_body())
 		root.add_child(mi)
 		lava[c] = mi
+		lo = lo.min(Vector2(c)); hi = hi.max(Vector2(c) + Vector2.ONE)
+	# Basalt along the channel banks.
+	var basalt := Props3D.biome_mat("Volcanic")
+	var xfs := [[], [], []]
+	for c in lava.keys():
+		for dv in [Vector2i(0, 1), Vector2i(0, -1)]:
+			if lava.has(c + dv): continue
+			for k in 2:
+				var p := Vector3(c.x + 0.25 + 0.5 * k + rng.randf_range(-0.12, 0.12), 0.0, c.y + 0.5 + dv.y * 0.5 + rng.randf_range(-0.06, 0.06))
+				xfs[rng.randi() % 3].append(Props3D.xf(p, rng.randf_range(0.22, 0.34), rng))
+	for v in 3:
+		if not xfs[v].is_empty(): Props3D.batch(root, Props3D.boulder(v, "basalt"), basalt, xfs[v], false)
+	# Embers rising off the lava.
+	if lo.x < INF:
+		var em := GPUParticles3D.new()
+		em.amount = 70
+		em.lifetime = 2.2
+		em.position = Vector3((lo.x + hi.x) * 0.5, 0.1, (lo.y + hi.y) * 0.5)
+		em.visibility_aabb = AABB(Vector3(-20, -1, -20), Vector3(40, 6, 40))
+		var pm := ParticleProcessMaterial.new()
+		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+		pm.emission_box_extents = Vector3((hi.x - lo.x) * 0.5, 0.05, (hi.y - lo.y) * 0.5)
+		pm.direction = Vector3(0, 1, 0)
+		pm.spread = 20.0
+		pm.initial_velocity_min = 0.4
+		pm.initial_velocity_max = 1.0
+		pm.gravity = Vector3(0, 0.15, 0)
+		pm.scale_min = 0.6
+		pm.scale_max = 1.2
+		var ramp := Gradient.new()
+		ramp.set_color(0, Color(1.0, 0.85, 0.3, 1.0))
+		ramp.set_color(1, Color(1.0, 0.25, 0.0, 0.0))
+		var gt := GradientTexture1D.new()
+		gt.gradient = ramp
+		pm.color_ramp = gt
+		em.process_material = pm
+		var qm := QuadMesh.new()
+		qm.size = Vector2(0.06, 0.06)
+		var qmat := StandardMaterial3D.new()
+		qmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		qmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		qmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		qmat.vertex_color_use_as_albedo = true
+		qm.material = qmat
+		em.draw_pass_1 = qm
+		root.add_child(em)
 	for n in ICE_ROOMS.size():
 		var l := OmniLight3D.new()
 		l.light_color = Color(1.0, 0.5, 0.2)
@@ -500,14 +590,55 @@ func _hanging(open: PackedByteArray, height: PackedFloat32Array, rng: RandomNumb
 		var list: Array = xfs.filter(func(e): return e[0] == v).map(func(e): return e[1])
 		if not list.is_empty(): Props3D.batch(root, Props3D.hanging(v, icy), m, list, false)
 
-## Storm bands: faint when quiet, brighter as they charge, a flickering
-## white-yellow strike.
+## Storm bands: cracks faint when quiet, brighter as they charge, blazing
+## with lightning arcing across when live.
 func tick(delta: float) -> void:
 	storm_t += delta
+	bolt_t -= delta
+	var redraw := bolt_t <= 0.0
+	if redraw: bolt_t = 0.06
+	var im: ImmediateMesh = bolts.mesh if bolts != null else null
+	if redraw and im != null: im.clear_surfaces()
+	var began := false
 	for b in band_mats.size():
 		var st := _band_phase(b)
-		var a := 0.07 if st == 0 else (0.3 if st == 1 else 0.75 + 0.25 * sin(storm_t * 60.0))
-		(band_mats[b] as StandardMaterial3D).albedo_color = Color(1.0, 0.95, 0.45, a)
+		(band_mats[b] as ShaderMaterial).set_shader_parameter("charge", 0.0 if st == 0 else (0.45 if st == 1 else 1.0))
+		if b < band_lights.size():
+			(band_lights[b] as OmniLight3D).light_energy = 0.0 if st == 0 else (0.25 if st == 1 else 1.6 + 1.2 * randf())
+		if not redraw or im == null or st == 0: continue
+		var r: Rect2 = band_rects[b]
+		if st == 1 and randf() >= 0.5: continue
+		if not began:
+			im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+			began = true
+		if st == 2:
+			var cz := r.get_center().y
+			_bolt(im, Vector3(r.position.x, 0.3, cz + randf_range(-0.2, 0.2) * r.size.y), Vector3(r.end.x, 0.3, cz + randf_range(-0.2, 0.2) * r.size.y), r.size.y * 0.22, 0.045)
+			if randf() < 0.5: _bolt(im, Vector3(r.position.x, 0.3, cz), Vector3(r.end.x, 0.3, cz), r.size.y * 0.3, 0.025)
+		else:
+			var x := randf_range(r.position.x, r.end.x - 0.6)
+			var z := randf_range(r.position.y, r.end.y)
+			_bolt(im, Vector3(x, 0.08, z), Vector3(x + randf_range(0.3, 0.6), 0.08, z + randf_range(-0.2, 0.2)), 0.12, 0.025)
+	if began: im.surface_end()
+
+## One jagged bolt from a to b as crossed ribbons (seen from any angle).
+func _bolt(im: ImmediateMesh, a: Vector3, b: Vector3, wander: float, w: float) -> void:
+	var steps := maxi(3, int(a.distance_to(b) / 0.7))
+	var pts: Array[Vector3] = []
+	for i in steps + 1:
+		var t := float(i) / steps
+		var p := a.lerp(b, t)
+		if i > 0 and i < steps:
+			p += Vector3(0, randf_range(-0.04, 0.06), randf_range(-wander, wander))
+		pts.append(p)
+	var col := Color(1.0, 0.9, 0.45)
+	for i in steps:
+		var p0 := pts[i]
+		var p1 := pts[i + 1]
+		for off in [Vector3(0, w, 0), Vector3(0, 0, w)]:
+			for v in [p0 - off, p1 - off, p1 + off, p0 - off, p1 + off, p0 + off]:
+				im.surface_set_color(col)
+				im.surface_add_vertex(v)
 
 func has_boulder(c: Vector2i) -> bool:
 	return boulders.has(c)
@@ -520,8 +651,15 @@ func push(c: Vector2i, d: Vector2i) -> bool:
 	if to.x < 0 or to.y < 0 or to.x >= W or to.y >= H or boulders.has(to): return false
 	var node: Node3D = boulders[c]
 	if lava.has(to):
-		(lava[to] as Node3D).queue_free()
+		# The boulder sinks in and the lava crusts over: cooled rock, dim cracks.
+		var cm := ShaderMaterial.new()
+		cm.shader = LAVA_SH
+		cm.set_shader_parameter("cooled", true)
+		var ln := lava[to] as MeshInstance3D
+		ln.material_override = cm
+		for ch in ln.get_children(): ch.queue_free()
 		lava.erase(to)
+		crusts[to] = ln
 		node.queue_free()
 		boulders.erase(c)
 		_set_floor(c, true)
@@ -556,8 +694,12 @@ func reset_room(n: int) -> void:
 			(boulders[c] as Node3D).queue_free()
 			boulders.erase(c)
 			_set_floor(c, true)
-	var lm: Material = null
-	for c in lava.keys(): lm = (lava[c] as MeshInstance3D).material_override; break
+	var lm := ShaderMaterial.new()
+	lm.shader = LAVA_SH
+	for c in crusts.keys():
+		if r.has_point(c):
+			(crusts[c] as Node3D).queue_free()
+			crusts.erase(c)
 	for j in MAGMA_LAVA[n]:
 		for i in range(r.position.x, r.end.x):
 			var c := Vector2i(i, j)
@@ -567,7 +709,8 @@ func reset_room(n: int) -> void:
 			var mi := MeshInstance3D.new()
 			mi.mesh = q
 			mi.material_override = lm
-			mi.position = Vector3(c.x + 0.5, 0.04, c.y + 0.5)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.position = Vector3(c.x + 0.5, 0.03, c.y + 0.5)
 			mi.add_child(_cell_body())
 			root.add_child(mi)
 			lava[c] = mi
