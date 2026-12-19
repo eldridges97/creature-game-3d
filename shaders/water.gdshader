@@ -20,6 +20,7 @@ float ground_h(vec2 w) {
 	return mix(mix(a, b, t.x), mix(d, e, t.x), t.y);
 }
 uniform float tide = 0.0;
+uniform float smooth_r = 0.0;   // v2: depth colours from a blurred sea floor (no 1 m steps)
 varying vec3 wpos;
 global uniform float daylight;
 
@@ -52,14 +53,22 @@ void fragment() {
 	vec3 c1 = vec3(0.20, 0.64, 0.62);
 	vec3 c2 = vec3(0.10, 0.38, 0.62);
 	vec3 c3 = vec3(0.05, 0.20, 0.42);
-	vec3 col = mix(c0, c1, smoothstep(0.0, 2.0, depth));
-	col = mix(col, c2, smoothstep(1.5, 6.0, depth));
-	col = mix(col, c3, smoothstep(6.0, 14.0, depth));
+	float cd = depth;
+	if (smooth_r > 0.0) {
+		float r = smooth_r;
+		float gs = g * 0.2 + (ground_h(p + vec2(r, 0.0)) + ground_h(p - vec2(r, 0.0)) + ground_h(p + vec2(0.0, r)) + ground_h(p - vec2(0.0, r))) * 0.1
+			+ (ground_h(p + vec2(r, r) * 1.6) + ground_h(p - vec2(r, r) * 1.6) + ground_h(p + vec2(r, -r) * 1.6) + ground_h(p - vec2(r, -r) * 1.6)) * 0.1;
+		cd = max(tide - gs, 0.0);
+		cd = mix(cd, depth, smoothstep(0.6, 0.0, depth));   // true depth at the waterline
+	}
+	vec3 col = mix(c0, c1, smoothstep(0.0, 2.0, cd));
+	col = mix(col, c2, smoothstep(1.5, 6.0, cd));
+	col = mix(col, c3, smoothstep(6.0, 14.0, cd));
 	float fres = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
 	col = mix(col, vec3(0.72, 0.87, 0.96), fres * 0.5);
 	col *= 0.86 + 0.24 * clamp(dot(n, sun), 0.0, 1.0);
 	col += vec3(1.0, 0.98, 0.92) * pow(clamp(dot(reflect(-sun, n), v), 0.0, 1.0), 120.0) * 0.9;
-	float a = mix(0.5, 0.94, smoothstep(0.0, 2.5, depth));
+	float a = mix(0.5, 0.94, smoothstep(0.0, 2.5, cd));
 	// Waves rolling in over the shallows.
 	float w = 0.0;
 	if (depth < 3.0) {

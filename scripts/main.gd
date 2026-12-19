@@ -430,6 +430,55 @@ func _mist(f: Array) -> CPUParticles3D:
 	p.mesh = q
 	return p
 
+static var _puff_mesh: SphereMesh
+## v2: mist as soft 3D puffs that billow up, swell, drift with the spray and
+## fade. at: where it rises; spread: half extents; power: 0..1 how violent.
+func _mist3d(at: Vector3, flow: Vector2, hw: float, drop: float, high := false) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.position = at
+	p.rotation.y = atan2(flow.x, flow.y)
+	p.amount = int(clampf(hw * (drop + 2.0) * (1.6 if high else 2.4), 10, 70))
+	p.lifetime = 1.6 + minf(drop, 20.0) * 0.04
+	p.randomness = 0.5
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(hw * 1.1, 0.1, hw * (0.8 if high else 0.5))
+	p.direction = Vector3(0, 0.2 if high else 1.0, 1.0 if high else 0.5)
+	p.spread = 50.0
+	p.initial_velocity_min = 0.4
+	p.initial_velocity_max = 1.2 + minf(drop, 20.0) * 0.12
+	p.gravity = Vector3(0, -0.25 if high else 0.15, 0)
+	p.damping_min = 0.6
+	p.damping_max = 1.4
+	p.angular_velocity_min = -40.0
+	p.angular_velocity_max = 40.0
+	p.scale_amount_min = 0.3 + minf(drop, 20.0) * 0.015
+	p.scale_amount_max = 0.65 + minf(drop, 20.0) * 0.03
+	var sc := Curve.new()
+	sc.add_point(Vector2(0, 0.35))
+	sc.add_point(Vector2(0.4, 1.0))
+	sc.add_point(Vector2(1, 1.5))
+	p.scale_amount_curve = sc
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(1, 1, 1, 0.0))
+	ramp.add_point(0.15, Color(1, 1, 1, 0.32))
+	ramp.set_color(ramp.get_point_count() - 1, Color(1, 1, 1, 0.0))
+	p.color_ramp = ramp
+	if _puff_mesh == null:
+		_puff_mesh = SphereMesh.new()
+		_puff_mesh.radius = 0.5
+		_puff_mesh.height = 0.9
+		_puff_mesh.radial_segments = 8
+		_puff_mesh.rings = 4
+		var m := ShaderMaterial.new()
+		var sh := Shader.new()
+		# Lit from above, soft at the rim (edge-on faces fade), so each puff
+		# reads as a round cloud of spray from any angle.
+		sh.code = "shader_type spatial;\nrender_mode blend_mix, depth_draw_never, cull_back, diffuse_lambert, specular_disabled;\nglobal uniform float daylight;\nvoid fragment() { float rim = clamp(dot(NORMAL, VIEW), 0.0, 1.0); ALBEDO = vec3(0.93, 0.97, 1.0); EMISSION = vec3(0.35, 0.38, 0.4) * daylight; ALPHA = COLOR.a * pow(rim, 1.6); }\n"
+		m.shader = sh
+		_puff_mesh.material = m
+	p.mesh = _puff_mesh
+	return p
+
 const ZOOM_MIN := 0.45
 const ZOOM_MAX := 2.8
 const ZOOM_MAX_PC := 20.0   # PC can pull back to a whole-island view
@@ -667,6 +716,7 @@ func _build_world() -> void:
 		li.set_pixel(id, 0, Color(a.x, a.y, a.z, calm[id]))
 	mat.set_shader_parameter("layer_info", ImageTexture.create_from_image(li))
 	mat.set_shader_parameter("strips", load("res://assets/cliff_strips.png"))
+	mat.set_shader_parameter("rock_v2", 1.0 if gen.t2 else 0.0)
 	mat.set_shader_parameter("size", float(IslandGen.SIZE))
 	var kinds := PackedByteArray()
 	kinds.resize(IslandGen.SIZE * IslandGen.SIZE * 4)
@@ -690,6 +740,7 @@ func _build_world() -> void:
 	var img := Image.create_from_data(IslandGen.SIZE, IslandGen.SIZE, false, Image.FORMAT_RF, gen.heights.to_byte_array())
 	var ground_tex := ImageTexture.create_from_image(img)
 	sea_mat.set_shader_parameter("ground", ground_tex)
+	sea_mat.set_shader_parameter("smooth_r", 2.0 if gen.t2 else 0.0)
 	var inland := ShaderMaterial.new()
 	inland.shader = load("res://shaders/water_inland.gdshader")
 	inland.set_shader_parameter("ground", ground_tex)
@@ -718,7 +769,24 @@ func _build_world() -> void:
 		rmi.material_override = rmat
 		rmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		world_root.add_child(rmi)
-	for f in gen.falls: world_root.add_child(_mist(f))
+	if gen.t2:
+		var fall_out: Array = []
+		var fa := TerrainBuilder.fall_arrays(gen, fall_out)
+		for mi in fall_out:
+			world_root.add_child(_mist3d(mi[0], mi[1], mi[2], mi[3]))
+			if mi[3] > 7.0: world_root.add_child(_mist3d(mi[0] + Vector3(0, mi[3] * 0.3, 0), mi[1], mi[2], mi[3], true))
+		if not fa.is_empty():
+			var fmesh := ArrayMesh.new()
+			fmesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, fa)
+			var fmi := MeshInstance3D.new()
+			fmi.mesh = fmesh
+			var fm := ShaderMaterial.new()
+			fm.shader = load("res://shaders/fall.gdshader")
+			fmi.material_override = fm
+			fmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			world_root.add_child(fmi)
+	if not gen.t2:
+		for f in gen.falls: world_root.add_child(_mist(f))
 	var lava := ShaderMaterial.new()
 	lava.shader = load("res://shaders/lava.gdshader")
 	lava.set_shader_parameter("ground", ground_tex)
@@ -757,6 +825,7 @@ func _build_world() -> void:
 	keep_waypoints = false
 	survival.reset_world(world_root)
 	landmarks.build(gen, world_root)
+	if gen.t2: print("Rock forms %d" % RockForms.build(gen, world_root))
 	legends.build(gen, world_root)
 	survival.again.visible = false
 	wild.reset(world_root)
@@ -1662,6 +1731,17 @@ func _shot_run() -> void:
 			cam_yaw = cam_yaw_to
 			cam_focus = player.global_position
 			print("FALL drop ", fl[0].y - fl[1].y, " at ", fat)
+		if OS.get_environment("PW3D_RIVER") != "" and not gen.river_runs.is_empty():
+			var rr: Dictionary = gen.river_runs[clampi(int(OS.get_environment("PW3D_RIVER")), 0, gen.river_runs.size() - 1)]
+			var rp: PackedVector2Array = rr.pts
+			var mp := rp[int(rp.size() * 0.55)]
+			var md := (rp[mini(int(rp.size() * 0.55) + 4, rp.size() - 1)] - mp).normalized()
+			var side := Vector2(-md.y, md.x) * 7.0
+			player.global_position = Vector3(mp.x + side.x, gen.height_at(mp.x + side.x, mp.y + side.y) + 0.2, mp.y + side.y)
+			cam_yaw_to = atan2(md.x, md.y) + deg_to_rad(float(OS.get_environment("PW3D_YAW")) if OS.get_environment("PW3D_YAW") != "" else 0.0)
+			cam_yaw = cam_yaw_to
+			cam_focus = player.global_position
+			print("RIVER at ", mp)
 		var pose := OS.get_environment("PW3D_POSE")
 		if pose == "surf" or pose == "swim":
 			var sp0 := Vector2(player.global_position.x, player.global_position.z)

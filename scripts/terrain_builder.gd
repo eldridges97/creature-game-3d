@@ -178,7 +178,11 @@ static func river_arrays(gen: IslandGen) -> Array:
 			for z in range(fr[0], mini(fr[1], np)): fall_of[z] = fr[1]
 		var rows: Array = []
 		var foam := 0.0
+		var gap := false   # v2: the strip stops at a fall's lip and starts again at its foot
 		for p in np:
+			if gen.t2 and p > 0 and fall_of[p] >= 0 and fall_of[p - 1] >= 0:
+				gap = true
+				continue
 			var d := pts[mini(p + 1, np - 1)] - pts[maxi(p - 1, 0)]
 			var dir := d.normalized() if d != Vector2.ZERO else Vector2(1, 0)
 			var k := clampi(int(pts[p].y), 0, IslandGen.SIZE - 1) * IslandGen.SIZE + clampi(int(pts[p].x), 0, IslandGen.SIZE - 1)
@@ -187,8 +191,11 @@ static func river_arrays(gen: IslandGen) -> Array:
 			var rap := clampf((dr - 0.05) / 0.3, 0.0, 1.0)
 			if fall_of[p] >= 0 and fall_of[maxi(p - 1, 0)] < 0: rap = 0.0   # the lip itself
 			foam = maxf(rap, foam * 0.86)   # foam trails off below white water
-			rows.append([pts[p], s[p], dir, ws[p], foam, lake])
-			if fall_of[p] >= 0 and p + 1 < np:
+			var in_fall := fall_of[p] >= 0 or (p > 0 and fall_of[p - 1] >= 0)
+			if gap: foam = 1.0
+			rows.append([pts[p], s[p], dir, ws[p], foam, lake, in_fall, gap])
+			gap = false
+			if fall_of[p] >= 0 and p + 1 < np and not gen.t2:
 				# Extra rows down the fall, every 25 cm of drop, along its curve.
 				var a: int = -1
 				var b: int = fall_of[p]
@@ -201,7 +208,7 @@ static func river_arrays(gen: IslandGen) -> Array:
 					var y := s[a] - drop * IslandGen.fall_v(h)
 					var pos := pts[p].lerp(pts[p + 1], float(t) / sub)
 					# White water builds over the lip instead of starting white.
-					rows.append([pos, y, dir, lerpf(ws[p], ws[p + 1], float(t) / sub), smoothstep(0.0, 0.35, h), false])
+					rows.append([pos, y, dir, lerpf(ws[p], ws[p + 1], float(t) / sub), smoothstep(0.0, 0.35, h), false, true, false])
 				foam = 1.0
 		var base := fv.size()
 		# A river rises from a spring: narrow and faint over its first 8 m.
@@ -240,6 +247,7 @@ static func river_arrays(gen: IslandGen) -> Array:
 				fu2[fu2.size() - 1].y = spring
 		for q in rows.size() - 1:
 			if rows[q][5] and rows[q + 1][5]: continue
+			if rows[q + 1][7]: continue
 			for e in 2:
 				var v := base + q * 3 + e
 				fi.append_array([v, v + 1, v + 4, v, v + 4, v + 3])
@@ -252,3 +260,108 @@ static func river_arrays(gen: IslandGen) -> Array:
 		flat[Mesh.ARRAY_TEX_UV2] = fu2
 		flat[Mesh.ARRAY_INDEX] = fi
 	return [flat]
+
+## v2 waterfalls, each its own sheet: rolls over the lip (overlapping the
+## river above), drops clear of the rock on a falling curve, dips under the
+## water at the foot, then runs out as foam to where the river strip picks up,
+## with a churning foam pool where it lands. Fall shader: UV.x across (-1..1),
+## UV.y metres along, UV2 = (kind: 0 sheet 1 run-out 2 pool, half width),
+## COLOR.r drop / 30, COLOR.g share of the way down (or along).
+static func fall_arrays(gen: IslandGen, mists: Array = []) -> Array:
+	var v := PackedVector3Array()
+	var uv := PackedVector2Array()
+	var uv2 := PackedVector2Array()
+	var col := PackedColorArray()
+	var idx := PackedInt32Array()
+	for r in gen.river_runs:
+		var pts: PackedVector2Array = r.pts
+		var s: PackedFloat32Array = r.s
+		var ws: PackedFloat32Array = r.w
+		for fr in r.falls:
+			var fa: int = fr[0]
+			var fb: int = mini(fr[1], pts.size() - 1)
+			if fb <= fa: continue
+			var lip := pts[fa]
+			var foot := pts[fb]
+			var top := s[fa]
+			var bot := s[fb]
+			var drop := top - bot
+			var dir := pts[mini(fa + 2, pts.size() - 1)] - pts[maxi(fa - 2, 0)]
+			dir = dir.normalized() if dir != Vector2.ZERO else (foot - lip).normalized()
+			var side := Vector2(-dir.y, dir.x)
+			var hw := ws[fa] + 0.3
+			# Rows: [centre, y, half width, along, share down].
+			var rows: Array = [[lip - dir * 0.6, top, hw, 0.0, 0.0]]
+			var dvs: Array = [0.0, 0.03, 0.1, 0.2, 0.34]
+			var dv := 0.34
+			while dv < drop + 0.25:
+				dv = minf(dv + 0.35, drop + 0.25)
+				dvs.append(dv)
+			var out := 0.0
+			var along := 0.6
+			var last := lip - dir * 0.6
+			for d in dvs:
+				var y: float = top - d
+				# Falling clear: out from the lip as water would, never back in,
+				# and pushed off any rock in the way.
+				var o := 1.1 * sqrt(2.0 * maxf(d, 0.0) / 9.8)
+				var t := 0.0
+				while t < 4.0 and d > 0.15 and y > bot and gen.height_at(lip.x + dir.x * (o + t), lip.y + dir.y * (o + t)) > y - 0.25: t += 0.1
+				out = maxf(out, o + t)
+				var c := lip + dir * out
+				along += Vector2(c - last).length() + absf(d - (top - rows[rows.size() - 1][1]))
+				last = c
+				rows.append([c, y, hw * (1.0 + 0.18 * minf(d / maxf(drop, 0.1), 1.0)), along, d / maxf(drop, 0.1)])
+			_strip(v, uv, uv2, col, idx, rows, side, 0.0, drop)
+			# Run-out: foam from the landing to past where the river strip
+			# starts again, on the water.
+			var land: Vector2 = rows[rows.size() - 1][0]
+			var end := foot + dir * 1.2
+			var n := maxi(2, int(land.distance_to(end) / 0.5) + 1)
+			var ro: Array = []
+			for q in n + 1:
+				var c := land.lerp(end, float(q) / n)
+				ro.append([c, bot + 0.03, hw * 1.15, land.distance_to(c), float(q) / n])
+			if land.distance_to(end) > 0.2: _strip(v, uv, uv2, col, idx, ro, side, 1.0, drop)
+			mists.append([Vector3(land.x, bot + 0.05, land.y), dir, hw, drop])
+			# Pool: churning foam round the landing.
+			var pr := hw * 1.7 + minf(drop, 20.0) * 0.06
+			var base := v.size()
+			v.append(Vector3(land.x, bot + 0.05, land.y))
+			uv.append(Vector2.ZERO)
+			uv2.append(Vector2(2.0, pr))
+			col.append(Color(drop / 30.0, 0, 0, 1))
+			for a in 17:
+				var ang := a * TAU / 16.0
+				var e := Vector2(cos(ang), sin(ang))
+				v.append(Vector3(land.x + e.x * pr, bot + 0.05, land.y + e.y * pr))
+				uv.append(e)
+				uv2.append(Vector2(2.0, pr))
+				col.append(Color(drop / 30.0, 0, 0, 1))
+			for a in 16: idx.append_array([base, base + 1 + a, base + 2 + a])
+	if idx.is_empty(): return []
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	arr[Mesh.ARRAY_TEX_UV] = uv
+	arr[Mesh.ARRAY_TEX_UV2] = uv2
+	arr[Mesh.ARRAY_COLOR] = col
+	arr[Mesh.ARRAY_INDEX] = idx
+	return arr
+
+static func _strip(v: PackedVector3Array, uv: PackedVector2Array, uv2: PackedVector2Array, col: PackedColorArray, idx: PackedInt32Array, rows: Array, side: Vector2, kind: float, drop: float) -> void:
+	var base := v.size()
+	for row in rows:
+		var c: Vector2 = row[0]
+		var hw: float = row[2]
+		for e in 5:
+			var x := float(e) * 0.5 - 1.0
+			var p := c + side * hw * x
+			v.append(Vector3(p.x, row[1], p.y))
+			uv.append(Vector2(x, row[3]))
+			uv2.append(Vector2(kind, hw))
+			col.append(Color(drop / 30.0, row[4], 0, 1))
+	for q in rows.size() - 1:
+		for e in 4:
+			var a := base + q * 5 + e
+			idx.append_array([a, a + 1, a + 6, a, a + 6, a + 5])

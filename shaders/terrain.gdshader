@@ -19,7 +19,8 @@ uniform float jitter = 3.0;
 uniform float sea_sand = 1.0;
 uniform float depth_dark = 0.0;
 uniform vec3 tint = vec3(1.0);
-uniform float use_ao = 0.0;   // caves: vertex colour darkens floor by walls
+uniform float use_ao = 0.0;
+uniform float rock_v2 = 0.0;   // terrain v2: chunky jointed rock with moss, not strips   // caves: vertex colour darkens floor by walls
 varying float ao;
 
 varying vec3 wpos;
@@ -40,6 +41,8 @@ void vertex() {
 	wnrm = NORMAL;
 	ao = mix(1.0, COLOR.r, use_ao);
 }
+
+#include "res://shaders/rock_inc.gdshaderinc"
 
 vec2 kind_at(vec2 cell) {
 	return texture(kind_map, (clamp(cell - origin, vec2(0.0), vec2(size - 1.0)) + 0.5) / size).rg * 255.0;
@@ -122,6 +125,21 @@ void fragment() {
 		vec3 rock = mix(rx, rz, smoothstep(0.3, 0.7, ax));
 		// The strip's top rows are its grass lip: take the ground's colour.
 		if (v < 8.0) rock = mix(rock, ground * (0.85 + 0.3 * rock.g), 0.65);
+		if (rock_v2 > 0.5) {
+			// Triplanar: the face's own horizontal axis against height.
+			float lit = 0.82 + 0.3 * clamp(dot(fn, normalize(vec3(-0.35, 0.85, 0.4))), 0.0, 1.0);
+			vec3 a = rock_face(vec2(wpos.x, wpos.y), s, lit, wpos);
+			vec3 b = rock_face(vec2(wpos.z, wpos.y) + 13.0, s, lit, wpos);
+			rock = mix(a, b, smoothstep(0.3, 0.7, ax));
+			// Moss and grass hang on ledges and spill over the lip from above,
+			// thicker on wet rock (forest, swamp), none on desert or lava rock.
+			float wet = (s < 0.5 || abs(s - 2.0) < 0.5 || abs(s - 4.0) < 0.5 || abs(s - 7.0) < 0.5) ? 1.0 : (abs(s - 3.0) < 0.5 ? 0.3 : 0.0);
+			float mn = vnoise(px / 22.0) * 0.6 + vnoise(px / 7.0) * 0.4;
+			float ledge = smoothstep(0.25, 0.6, fn.y);
+			float moss = wet * (0.3 + 1.0 * rock_var(wpos).w) * clamp(ledge * 1.2 + (mn - 0.55) * 2.2, 0.0, 1.0);
+			vec3 mc = mix(vec3(0.30, 0.48, 0.18), vec3(0.48, 0.62, 0.22), hash(floor(px / 2.0)));
+			rock = mix(rock, mc * (0.8 + 0.3 * mn), step(0.5, moss + (hash(px) - 0.5) * 0.3));
+		}
 		// East-facing faces a touch darker, as in the painted build.
 		rock *= (sn.x > 0.3 ? 0.88 : 1.0);
 		col = mix(col, rock, steep);

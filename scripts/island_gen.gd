@@ -39,6 +39,10 @@ var roll := PackedFloat32Array()        # gentle rise and fall of the flats, met
 var _edge_t: FastNoiseLite                # fine jitter on climate so biome edges interfinger
 var _edge_m: FastNoiseLite
 var steps := PackedByteArray()          # levels per cliff, per cell (see _terrace)
+## Terrain v2 (PW3D_T2): rolling walkable slopes; cliffs only where the land
+## is too steep to walk or in rugged outcrops. cliffy: 0 slope .. 1 cliff.
+var t2 := false
+var cliffy := PackedFloat32Array()
 var progress := 0.0                   # 0..0.85 while generating (read by the loading screen)
 var type := "classic"
 var parts := PackedStringArray(["classic"])   # a combined type's pieces
@@ -130,6 +134,7 @@ func generate(new_seed: int, new_type := "") -> void:
 	progress = 0.0
 	seed_value = new_seed
 	rng.seed = new_seed
+	t2 = OS.get_environment("PW3D_T2") != ""
 	type = new_type if new_type != "" else TYPES[rng.randi() % TYPES.size()]
 	parts = type.split("+")
 	base = parts[0]
@@ -617,6 +622,29 @@ func _terrace() -> void:
 			for i in range(2, SIZE - 2):
 				var k := j * SIZE + i
 				grads[k] = (src[k - 2 * stride] + src[k - stride] + src[k] + src[k + stride] + src[k + 2 * stride]) * 0.2
+	cliffy.resize(SIZE * SIZE)
+	cliffy.fill(1.0)
+	if t2:
+		# Cliffs where it's too steep to walk, plus rugged outcrops on hill
+		# sides; everything else is open slope.
+		var cn := _noise(23, 1.0 / (130.0 * W), 3)
+		for k in SIZE * SIZE:
+			var g := grads[k]
+			var lv := levels[k]
+			var i := k % SIZE
+			var j := k / SIZE
+			var rug := smoothstep(0.3, 0.55, cn.get_noise_2d(i, j) + clampf(lv / LEVELS, 0.0, 1.0) * 0.3)
+			var c := maxf(smoothstep(0.22, 0.34, g), rug * smoothstep(0.06, 0.12, g))
+			if lv < 0.6 and g < 0.3: c = 0.0
+			cliffy[k] = c
+		# Spread a little (3 m) so outcrops have clean edges, not speckle.
+		for pass_i in 2:
+			var src := cliffy.duplicate()
+			var stride := 1 if pass_i == 0 else SIZE
+			for j in range(1, SIZE - 1):
+				for i in range(1, SIZE - 1):
+					var k := j * SIZE + i
+					cliffy[k] = (src[k - stride] + src[k] + src[k + stride]) / 3.0
 	# Flats are never quite level: a slow rise and fall of up to ~0.6 m.
 	var roll_noise := _noise(17, 1.0 / 45.0, 2)
 	var rh := _par_rows(func(r0: int, r1: int) -> Array:
@@ -629,14 +657,26 @@ func _terrace() -> void:
 				var k := j * SIZE + i
 				var r := roll_noise.get_noise_2d(i, j) * 0.9 * smoothstep(0.3, 1.2, levels[k])
 				ro[k - r0 * SIZE] = r
-				he[k - r0 * SIZE] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k]) + ro[k - r0 * SIZE]   # stored (32-bit) roll, as before
+				he[k - r0 * SIZE] = _shape(levels[k], grads[k], _ramp_noise.get_noise_2d(i, j), steps[k], cliffy[k]) + ro[k - r0 * SIZE]   # stored (32-bit) roll, as before
 		return [ro, he])
 	roll = rh[0]
 	heights = rh[1]
 
-func _shape(h: float, grad: float, ramp_n: float, st: int = 1) -> float:
+func _shape(h: float, grad: float, ramp_n: float, st: int = 1, cl := 1.0) -> float:
 	if h <= 0.0:
 		return h * 3.0
+	if t2 and cl < 0.999:
+		# Open slope: soft benches (flatter shelves, steeper between) so hills
+		# have shape, never steep enough to need climbing.
+		var fr := fposmod(h, 1.0)
+		var soft := h - fr + lerpf(fr, smoothstep(0.0, 1.0, fr), 0.5)
+		var smooth_y := SHORE_Y * smoothstep(0.0, 0.25, h) + (soft - 0.5 * smoothstep(0.0, 1.0, h)) * LEVEL_H
+		if cl <= 0.001: return smooth_y
+		var cliff_y := _shape_cliff(h, grad, ramp_n, st)
+		return lerpf(smooth_y, cliff_y, smoothstep(0.25, 0.75, cl))
+	return _shape_cliff(h, grad, ramp_n, st)
+
+func _shape_cliff(h: float, grad: float, ramp_n: float, st: int) -> float:
 	var sf := float(st)
 	var hs := h / sf
 	var w := clampf(grad / sf * CLIFF_W, 0.01, 1.0)
@@ -876,7 +916,9 @@ func _hydro() -> void:
 				seen[m] = 1
 				comp.append(m)
 		if lava: continue
-		if comp.size() < 40 or deep < 0.9:
+		# v2: only real basins hold water (rolling ground left shallow hollows
+		# everywhere that filled into swampy pools); the rest fill in.
+		if comp.size() < 40 or deep < (2.5 if t2 else 0.9) or (t2 and comp.size() > 2500):
 			if deep < 0.4: continue
 			for k in comp:
 				carve[k] -= fill[k] - heights[k]
@@ -1029,6 +1071,9 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 		while f0 < s.size() and s[f0 - 1] - s[f0] >= 0.06: f0 += 1
 		var fb := mini(f0, s.size() - 1)
 		if s[fa] - s[fb] < 2.5: continue
+		# v2: a long steep run down a hillside is a cascade (rapids on the
+		# ground), not a fall; only a near-sheer drop pours as a sheet.
+		if t2 and (s[fa] - s[fb]) / maxf((fb - fa) * 0.5, 0.5) < 1.0: continue
 		fall_runs.append([fa, fb])
 		for z in range(fa + 1, fb):
 			s[z] = s[fa] - (s[fa] - s[fb]) * fall_v(float(z - fa) / (fb - fa))
@@ -1077,18 +1122,21 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 	# up where it sat lower (no water hanging over a slope beside it).
 	var bank := {}
 	var bank_hi := {}
+	# v2: a valley, not a canal: banks reach 10 m out at a walkable slope.
+	var reach := 10.0 if t2 else 4.0
+	var rise := 0.4 if t2 else 0.7
 	for q in range(0, pts.size(), 2):
 		if q > sea_fall.x and sea_fall.x >= 0: break
 		var p := pts[q]
 		var w := ws[q]
-		for j in range(int(p.y - w) - 5, int(p.y + w) + 6):
-			for i in range(int(p.x - w) - 5, int(p.x + w) + 6):
+		for j in range(int(p.y - w - reach) - 1, int(p.y + w + reach) + 2):
+			for i in range(int(p.x - w - reach) - 1, int(p.x + w + reach) + 2):
 				if i < 1 or j < 1 or i >= SIZE - 1 or j >= SIZE - 1: continue
 				var d := Vector2(i + 0.5, j + 0.5).distance_to(p)
-				if d <= w or d > w + 4.0: continue
+				if d <= w or d > w + reach: continue
 				var ck := j * SIZE + i
 				if best.has(ck) or water_kind[ck] != 0: continue
-				var slope_y := s[q] + 0.12 + (d - w) * 0.7
+				var slope_y := s[q] + 0.12 + (d - w) * rise * ((1.0 + 0.6 * smoothstep(reach * 0.5, reach, d - w)) if t2 else 1.0)
 				bank_hi[ck] = minf(bank_hi.get(ck, INF), slope_y)
 				if d <= w + 2.0: bank[ck] = maxf(bank.get(ck, -INF), s[q] + 0.12)
 	for ck in bank_hi:
@@ -1100,7 +1148,7 @@ func _river_from(k0: int, recv: PackedInt32Array, lake_level: Dictionary, min_le
 				if m >= 0 and m < SIZE * SIZE and water_kind[m] == 2: top = maxf(top, water[m] + 0.12)
 		# Only low banks are worn down; a tall cliff keeps its gorge wall
 		# (cutting into it left needles of rock).
-		if heights[ck] > top and heights[ck] < top + 1.5: _lower(ck, top)
+		if heights[ck] > top and (heights[ck] < top + 1.5 or (t2 and cliffy[ck] < 0.5)): _lower(ck, top)
 	for ck in bank:
 		var want: float = bank[ck]
 		# Not out of the sea floor (it rose into a pale ramp at a mouth).
@@ -1224,7 +1272,7 @@ func _paint() -> void:
 		if base == "atoll":
 			col = col.lerp(SAND, 0.55)
 		col = col.lerp(SAND, 1.0 - smoothstep(0.15, 0.30, h))
-		if carve[k] > 0.05:
+		if carve[k] > 0.05 and not t2:
 			col = col.lerp(BED, 0.5)
 		colors[k] = col
 
@@ -1285,7 +1333,7 @@ func _ground() -> void:
 					n = patch.get_noise_2d(i, j)
 				if water_kind[k] == 1:
 					g = G.SAND
-				elif water_kind[k] >= 2 or carve[k] > 0.3:
+				elif water_kind[k] >= 2 or (carve[k] > 0.3 and not t2):
 					g = G.MUDFLAT
 				elif h < 0.3:
 					g = G.SNOW if t < 0.18 else (G.SALT if desert and n > 0.3 else G.SAND)
@@ -1700,7 +1748,39 @@ func _fine() -> void:
 		fine_water.append_array(o[2])
 		fine_lava.append_array(o[3])
 	_fine_out.clear()
+	if t2: _jag_faces()
 	_bank_lips()
+
+## v2: rock faces broken up: buttresses, gullies and ledges. Heights on steep
+## samples get noise, clamped to the local foot and lip, so the face's
+## outline juts in and out without spikes above the top.
+func _jag_faces() -> void:
+	var s := FS
+	var src := fine_heights.duplicate()
+	var big := _noise(24, 1.0 / 5.0, 2)
+	var small := _noise(25, 1.0 / 1.5, 2)
+	var huge := _noise(26, 1.0 / 13.0, 2)
+	var r := 6   # 3 m window
+	for fj in range(r, s - r):
+		for fi in range(r, s - r):
+			var k := fj * s + fi
+			var h := src[k]
+			var d := maxf(maxf(absf(src[k + 1] - h), absf(src[k - 1] - h)), maxf(absf(src[k + s] - h), absf(src[k - s] - h)))
+			if d < 0.5 or fine_water[k] > NO_WATER + 1.0: continue
+			var lo := h
+			var hi := h
+			for dj in range(-r, r + 1):
+				for di in range(-r, r + 1):
+					var v := src[k + dj * s + di]
+					lo = minf(lo, v)
+					hi = maxf(hi, v)
+			if hi - lo < 1.5: continue
+			var x := fi * 0.5
+			var y := fj * 0.5
+			var n := huge.get_noise_2d(x, y) * 0.5 + big.get_noise_2d(x, y) * 0.35 + small.get_noise_2d(x, y) * 0.25
+			# Lip left alone: pulled down round one sample it left needles.
+			var w := smoothstep(0.5, 1.2, d) * (1.0 - smoothstep(0.65, 0.9, (h - lo) / (hi - lo)))
+			fine_heights[k] = clampf(h + n * (hi - lo) * 0.8 * w, lo + 0.05, hi - 0.05)
 
 ## A dry point lower than the water next to it gets a bank just above the
 ## water: without one the lake's edge hung in the air over the low ground.
@@ -1767,10 +1847,11 @@ func _fine_band(b: int, bands: int) -> void:
 				# (the nearest cell's alone drew 1 m stairs along the border).
 				var rn := _ramp_noise.get_noise_2d(x, y)
 				var s0 := steps[k]
+				var cl := cliffy[k] * w0 + cliffy[k1] * w1 + cliffy[k2] * w2 + cliffy[k3] * w3
 				if s0 == steps[k1] and s0 == steps[k2] and s0 == steps[k3]:
-					sh = _shape(h, g, rn, s0)
+					sh = _shape(h, g, rn, s0, cl)
 				else:
-					sh = _shape(h, g, rn, s0) * w0 + _shape(h, g, rn, steps[k1]) * w1 + _shape(h, g, rn, steps[k2]) * w2 + _shape(h, g, rn, steps[k3]) * w3
+					sh = _shape(h, g, rn, s0, cl) * w0 + _shape(h, g, rn, steps[k1], cl) * w1 + _shape(h, g, rn, steps[k2], cl) * w2 + _shape(h, g, rn, steps[k3], cl) * w3
 			var fh := sh + rl - cv
 			bc[fk] = colors[k] * w0 + colors[k1] * w1 + colors[k2] * w2 + colors[k3] * w3
 			var q0 := water_kind[k]
@@ -2103,7 +2184,24 @@ func _sites() -> void:
 			site_rect[name] = Rect2i(bx.position + at, bx.size)
 			var k := at.y * SIZE + at.x
 			site_plan[name] = [_site_style(k, name == "ruins")] + p[2]
+			_flatten_site(site_rect[name], Vector2(at) + Vector2(0.5, 0.5))
 			break
+
+## Levels the ground under a site to its centre's height, easing back to
+## the land over 4 m round it (the floors and dirt clipped the terrain).
+func _flatten_site(r: Rect2i, c: Vector2) -> void:
+	var y := height_at(c.x, c.y)
+	var m := 4.0
+	var rf := Rect2(r)
+	for fj in range(maxi(0, int((rf.position.y - m) * FINE)), mini(FS, int((rf.end.y + m) * FINE) + 1)):
+		for fi in range(maxi(0, int((rf.position.x - m) * FINE)), mini(FS, int((rf.end.x + m) * FINE) + 1)):
+			var p := Vector2(fi, fj) / FINE
+			var dx := maxf(maxf(rf.position.x - p.x, p.x - rf.end.x), 0.0)
+			var dy := maxf(maxf(rf.position.y - p.y, p.y - rf.end.y), 0.0)
+			var t := smoothstep(m, 0.0, Vector2(dx, dy).length())
+			var k := fj * FS + fi
+			if fine_water[k] > NO_WATER + 1.0: continue
+			fine_heights[k] = lerpf(fine_heights[k], y, t)
 
 # --- Articuno's Frozen Spire ----------------------------------------------
 
@@ -2507,7 +2605,7 @@ func surface_at(x: float, z: float) -> float:
 
 ## Ground kind for props: "" none.
 func ground_at(k: int) -> String:
-	if water_kind[k] != 0 or carve[k] > 0.05: return ""
+	if water_kind[k] != 0 or (carve[k] > 0.05 and not t2): return ""
 	var h := levels[k]
 	if h < 0.0: return ""
 	if h < 0.3: return "beach" if temp[k] > 0.5 else ""
