@@ -1280,6 +1280,14 @@ func _water_field() -> void:
 				if b > nw and b < a - 0.1:
 					rim.append(k)
 					break
+	# A metre wide, not half: a half-metre ridge drew as a dark line.
+	var rim_set := {}
+	for k in rim: rim_set[k] = true
+	for k in rim:
+		for o in [1, -1, FS, -FS]:
+			var q: int = k + o
+			if not rim_set.has(q) and fine_water[q] > nw and absf(fine_water[q] - fine_water[k]) < 0.05: rim_set[q] = true
+	rim.assign(rim_set.keys())
 	for k in rim:
 		fine_heights[k] = maxf(fine_heights[k], fine_water[k] + 0.05)
 		fine_water[k] = NO_WATER
@@ -1291,6 +1299,7 @@ func _water_field() -> void:
 	for k in n:
 		if fine_water[k] > nw: is_lake[k] = 1
 	for ri in river_runs.size():
+		_sheer_falls(river_runs[ri])
 		_lake_outlet(river_runs[ri])
 		_extend_mouth(river_runs[ri])
 		var run: Dictionary = river_runs[ri]
@@ -1326,7 +1335,7 @@ func _water_field() -> void:
 			var sum := blev[k]
 			var cnt := 1.0
 			for o in [1, -1, FS, -FS]:
-				if bd[k + o] <= 1.5:
+				if bd[k + o] <= 1.5 and absf(blev[k + o] - blev[k]) < 0.3:   # not across a fall's drop
 					sum += blev[k + o]
 					cnt += 1.0
 			sm[k] = sum / cnt
@@ -1372,6 +1381,10 @@ func _water_field() -> void:
 					if b > nw and is_lake[k + o] == 0 and a - b > 0.3:
 						rim2[k] = a
 						break
+	for k in rim2.keys():
+		for o in [1, -1, FS, -FS]:
+			var q: int = k + o
+			if not rim2.has(q) and is_lake[q] == 1 and bd[q] > 1.0 and fine_water[q] > nw and absf(fine_water[q] - fine_water[k]) < 0.05: rim2[q] = rim2[k]
 	for k in rim2:
 		fine_heights[k] = maxf(fine_heights[k], float(rim2[k]) + 0.05)
 		fine_water[k] = NO_WATER
@@ -1395,6 +1408,32 @@ func _drawn_level(p: Vector2, k: int) -> float:
 				bd = d
 				best = w
 	return best if best > NO_WATER + 1.0 else water[k]
+
+## A fall drops at its lip, not down a long chute: along each drop of
+## 1.5 m or more the water keeps the top level while the ground under it is
+## still up there, then is at the foot's level from there on (the bed is cut
+## down to it: a plunge gorge below the lip).
+func _sheer_falls(run: Dictionary) -> void:
+	var pts: PackedVector2Array = run.pts
+	var s: PackedFloat32Array = run.s
+	var q0 := 1
+	while q0 < s.size():
+		if s[q0 - 1] - s[q0] < 0.06:
+			q0 += 1
+			continue
+		var a := q0 - 1
+		while q0 < s.size() and s[q0 - 1] - s[q0] >= 0.06: q0 += 1
+		var b := q0 - 1
+		var top := s[a]
+		var foot := s[b]
+		if top - foot < 1.5: continue
+		var lip := a
+		for q in range(a + 1, b):
+			if height_at(pts[q].x, pts[q].y) >= top - 0.6: lip = q
+			else: break
+		for q in range(a + 1, b):
+			s[q] = top if q <= lip else foot
+	run.s = s
 
 ## A river leaving a lake starts at the lake's level and eases down from
 ## it (it began up to a metre lower: a wall of water at the outlet).
