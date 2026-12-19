@@ -18,6 +18,8 @@ var sun: DirectionalLight3D
 var lamp: OmniLight3D
 var time := 0.3          # days since start; .25 sunrise, .75 sunset
 var weather := "clear"
+var gloom := 0.0              # 0..1 near a legend's landmark (SpireFx)
+var gloom_col := Color()
 var forced := ""          # a legend's own weather where you stand (Legends sets it)
 var _forced_on := false
 var weather_left := 150.0
@@ -152,7 +154,8 @@ func _process(delta: float) -> void:
 	var elev := sin((f - 0.25) * TAU)
 	var day := clampf(elev * 3.0 + 0.35, 0.0, 1.0)
 	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0)
-	var cloud: float = {"clear": 0.0, "rain": 0.45, "storm": 0.65, "snow": 0.45, "blizzard": 0.6, "sandstorm": 0.4, "fog": 0.35, "petals": 0.0, "ashfall": 0.45, "leaves": 0.1}.get(weather, 0.0)
+	var cloud0: float = {"clear": 0.0, "rain": 0.45, "storm": 0.65, "snow": 0.45, "blizzard": 0.6, "sandstorm": 0.4, "fog": 0.35, "petals": 0.0, "ashfall": 0.45, "leaves": 0.1}.get(weather, 0.0)
+	var cloud := maxf(cloud0, gloom * 0.7)
 	wet = move_toward(wet, 1.0 if weather in ["rain", "storm"] else 0.0, delta * 0.05)
 	fog_amount = move_toward(fog_amount, {"fog": 1.0, "blizzard": 0.7, "sandstorm": 0.6, "ashfall": 0.35}.get(weather, 0.0), delta * 0.05)
 	# Storm: lightning now and then.
@@ -188,10 +191,14 @@ func _process(delta: float) -> void:
 	if bolt > 0.0:
 		env.ambient_light_energy += bolt * 1.5
 		env.background_color = env.background_color.lerp(Color(0.9, 0.92, 1.0), bolt * 0.6)
+	# Near a legend's landmark the sky darkens to its colour.
+	if gloom > 0.0: env.background_color = env.background_color.lerp(gloom_col * maxf(day, 0.4), gloom * 0.75)
 	var fog_col: Color = Color(0.82, 0.7, 0.48) if weather == "sandstorm" else (Color(0.45, 0.42, 0.42) if weather == "ashfall" else env.background_color)
-	env.fog_enabled = fog_amount > 0.01
+	if gloom > 0.05 and fog_amount < 0.3:
+		fog_col = env.background_color
+	env.fog_enabled = fog_amount > 0.01 or gloom > 0.05
 	env.fog_light_color = fog_col * maxf(day, 0.3)
-	env.fog_density = 0.045 * fog_amount
+	env.fog_density = maxf(0.045 * fog_amount, 0.0012 * gloom)
 	rain.emitting = weather in ["rain", "storm"]
 	snow.emitting = weather in ["snow", "blizzard"]
 	snow.direction = Vector3(1.0, -0.6, 0) if weather == "blizzard" else Vector3(0.15, -1, 0)
