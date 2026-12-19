@@ -3,6 +3,7 @@
 shader_type spatial;
 render_mode cull_disabled;
 uniform bool cooled = false;
+uniform bool bubbles = false;   // a pool: bubbles swell and pop
 varying vec3 wp;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -34,5 +35,22 @@ void fragment() {
 		ALBEDO = mix(crust, hot * 0.3, molten);
 		ROUGHNESS = mix(0.9, 0.3, molten);
 		EMISSION = hot * molten * 2.2 * pulse + vec3(0.25, 0.04, 0.0) * (1.0 - molten);
+		if (bubbles) {
+			// One bubble per cell: swells as a dark-skinned dome with a bright
+			// rim, then pops into a flash ring.
+			vec2 g = wp.xz / 1.9;
+			vec2 id = floor(g);
+			vec2 f = fract(g) - 0.5 - (vec2(hash(id), hash(id + 7.3)) - 0.5) * 0.5;
+			float ph = fract(TIME * (0.25 + 0.3 * hash(id + 3.1)) + hash(id + 9.7));
+			float r = 0.42 * smoothstep(0.0, 0.85, ph);
+			float d = length(f);
+			float on = step(0.55, hash(id + 1.9) + 0.25 * sin(TIME * 0.2 + id.x));   // only some cells boil at a time
+			float dome = smoothstep(r, r - 0.06, d) * step(ph, 0.85);
+			float rim = smoothstep(0.05, 0.0, abs(d - r)) * step(ph, 0.85);
+			float pop = smoothstep(0.08, 0.0, abs(d - (ph - 0.85) * 3.0)) * step(0.85, ph) * (1.0 - (ph - 0.85) / 0.15);
+			dome *= on; rim *= on; pop *= on;
+			ALBEDO = mix(ALBEDO, vec3(0.2, 0.06, 0.02), dome * 0.5);
+			EMISSION += vec3(1.0, 0.75, 0.3) * (rim * 1.6 + pop * 2.5) + vec3(1.0, 0.4, 0.05) * dome * 0.8;
+		}
 	}
 }

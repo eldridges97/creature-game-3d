@@ -36,10 +36,10 @@ vec4 rock_var(vec3 wp) {
 // each block a shade lighter or darker, lit on its upper edge. wp: world
 // position, for the variation from place to place.
 vec3 rock_face(vec2 uv, float s, float lit, vec3 wp) {
-	vec2 q = floor(uv * 16.0) / 16.0;   // pixel art grid
+	vec2 q = floor(uv * 8.0) / 8.0;   // pixel art grid, coarse on rock so big faces stay calm
 	vec4 rv = rock_var(wp);
 	// Smooth rock: bigger blocks, fewer cracks. Fractured: small, many.
-	vec2 sc = mix(vec2(1.3, 2.2), vec2(0.5, 0.8), rv.y);
+	vec2 sc = mix(vec2(0.7, 1.2), vec2(0.3, 0.5), rv.y);
 	vec2 v1 = vor(q * sc);
 	vec2 v2 = vor(q * sc * 2.7 + 7.0);
 	vec2 v3 = vor(q * vec2(6.0, 9.0) + 3.0);
@@ -54,17 +54,16 @@ vec3 rock_face(vec2 uv, float s, float lit, vec3 wp) {
 	float stain = smoothstep(0.45, 0.8, hash1(floor(q.x * 1.3)) * 0.6 + hash1(floor(q.x * 0.4) + 9.0) * 0.4);
 	shade *= 1.0 - 0.22 * stain;
 	// Grain: speckle and small pits.
-	shade *= 0.93 + 0.14 * hash(q * 16.0);
-	shade *= 1.0 - 0.18 * smoothstep(0.06, 0.0, v3.x) * (1.0 - rv.y);
+	shade *= 0.97 + 0.06 * hash(q * 8.0);
 	vec3 c = base * shade * lit;
 	// Upper edges of blocks catch light, lower edges shadowed.
 	float top_edge = smoothstep(0.10, 0.0, vor((q + vec2(0.0, 0.06)) * sc).x);
 	c *= 1.0 + 0.14 * top_edge;
 	c = mix(c, base * 0.26, smoothstep(0.07, 0.02, v1.x));   // deep joints
-	c = mix(c, base * 0.55, smoothstep(0.05, 0.015, v2.x) * mix(0.8, 0.25, rv.y));   // fine cracks
+	c = mix(c, base * 0.7, smoothstep(0.04, 0.015, v2.x) * mix(0.45, 0.1, rv.y));   // fine cracks
 	// Lichen: pale specks on light rock.
 	float li = step(0.93, hash(floor(q * 8.0) + 77.0)) * step(0.5, vnoise(q * 0.9 + 11.0));
-	c = mix(c, vec3(0.72, 0.74, 0.55), li * 0.6);
+	c = mix(c, vec3(0.72, 0.74, 0.55), li * 0.25);
 	// Mud washed down the lower rock, in drips.
 	float drip = rv.z * smoothstep(0.3, 0.7, hash1(floor(q.x * 2.0) + 41.0) + 0.4 - fract(wp.y * 0.13) * 0.4);
 	c = mix(c, vec3(0.36, 0.28, 0.19) * (0.85 + 0.3 * hash(q * 16.0 + 5.0)), clamp(drip, 0.0, 0.75));

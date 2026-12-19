@@ -65,6 +65,7 @@ func _storm() -> void:
 	mi.material_override = RockForms.mat(6)
 	add_child(mi)
 	_storm_cloud()
+	_storm_rain()
 	bolts = ImmediateMesh.new()
 	bolt_mi = MeshInstance3D.new()
 	bolt_mi.mesh = bolts
@@ -138,42 +139,48 @@ func _storm_cloud() -> void:
 	add_child(cloud)
 	var xs: Array = []
 	var S := gen.spire_scale
-	# Low enough to be seen from the play camera (which looks down): the
-	# storm wheels round the island below the summit's camera, the eye
-	# open over the peak.
+	# Low enough for the play camera (which looks down) to see: the storm
+	# wheels round the island, the eye open over the peak. Soft billboards
+	# overlapping into a mass, not balls.
 	for arm in 3:
 		var a0 := TAU * arm / 3.0
-		for i in 130:
+		for i in 150:
 			var t := rng.randf()
 			var rad := lerpf(42.0, 125.0, t) * S
-			var ang := a0 + log(rad / 20.0) * 2.2 + rng.randf_range(-0.35, 0.35)
-			var o := Vector2.from_angle(ang) * (rad + rng.randf_range(-10, 10))
-			var sc := lerpf(9.0, 17.0, t) * rng.randf_range(0.7, 1.3)
-			xs.append(Transform3D(Basis.from_scale(Vector3(sc * 1.5, sc * 0.5, sc * 1.2)).rotated(Vector3.UP, rng.randf() * TAU), Vector3(o.x, lerpf(52.0, 40.0, t) + rng.randf_range(-4, 4), o.y)))
-	# The eye wall: a towering ring round the clear centre.
-	for i in 48:
-		var ang := TAU * i / 48.0 + rng.randf_range(-0.05, 0.05)
-		var o := Vector2.from_angle(ang) * rng.randf_range(38.0, 46.0) * S
+			var ang := a0 + log(rad / 20.0) * 2.2 + rng.randf_range(-0.4, 0.4)
+			var o := Vector2.from_angle(ang) * (rad + rng.randf_range(-12, 12))
+			var w := lerpf(22.0, 38.0, t) * rng.randf_range(0.75, 1.25)
+			xs.append(Transform3D(Basis.from_scale(Vector3(w, w * 0.6, 1)), Vector3(o.x, lerpf(52.0, 40.0, t) + rng.randf_range(-5, 5), o.y)))
+	for i in 60:
+		var o := Vector2.from_angle(TAU * i / 60.0 + rng.randf_range(-0.05, 0.05)) * rng.randf_range(38.0, 48.0) * S
 		for k in 3:
-			var sc := rng.randf_range(8.0, 12.0)
-			xs.append(Transform3D(Basis.from_scale(Vector3(sc * 1.2, sc * 0.8, sc * 1.2)), Vector3(o.x, 40.0 + k * 8.0 + rng.randf_range(-2, 2), o.y)))
+			var w := rng.randf_range(18.0, 26.0)
+			xs.append(Transform3D(Basis.from_scale(Vector3(w, w * 0.75, 1)), Vector3(o.x, 40.0 + k * 9.0 + rng.randf_range(-2, 2), o.y)))
+	cloud.add_child(cloud_bank(xs, Color(0.42, 0.43, 0.5), Color(0.1, 0.11, 0.15), 0.85))
+
+## Soft cloud billboards from transforms (scale = width, height).
+static func cloud_bank(xs: Array, top: Color, under: Color, dens: float) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
-	var sm := SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 1.0
-	sm.radial_segments = 10
-	sm.rings = 5
-	mm.mesh = sm
+	mm.mesh = QuadMesh.new()
 	mm.instance_count = xs.size()
 	for i in xs.size(): mm.set_instance_transform(i, xs[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/storm_puff.gdshader")
+	m.shader = load("res://shaders/cloud_bb.gdshader")
+	m.set_shader_parameter("top_col", top)
+	m.set_shader_parameter("under_col", under)
+	m.set_shader_parameter("density", dens)
 	mmi.material_override = m
-	cloud.add_child(mmi)
+	var bb := AABB(xs[0].origin, Vector3.ZERO)
+	for x: Transform3D in xs: bb = bb.expand(x.origin)
+	mmi.custom_aabb = bb.grow(40.0)
+	return mmi
+
+func _storm_rain() -> void:
+	var S := gen.spire_scale
 	# Rain under the storm.
 	var rain := CPUParticles3D.new()
 	rain.position = Vector3(0, 42, 0)
@@ -236,7 +243,7 @@ func _ice() -> void:
 	mi.material_override = Props3D.gem_mat(Color(0.62, 0.86, 1.0))
 	add_child(mi)
 	_ice_arches()
-	_aurora()
+	_snow_clouds()
 
 ## Ice arches standing out of the sea off the coast, the sea flowing under.
 func _ice_arches() -> void:
@@ -258,34 +265,23 @@ func _ice_arches() -> void:
 		made += 1
 
 func _arch(a: Vector3, b: Vector3, hgt: float) -> void:
+	# Carved from chunky ice blocks: broad flared feet, a thick sagging span,
+	# slabs and shards sticking out, all overlapping into one mass.
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var along := (b - a)
-	var segs := 28
-	var ring := 8
-	var rows: Array = []
-	for i in segs + 1:
-		var t := float(i) / segs
-		var c := a.lerp(b, t) + Vector3.UP * (sin(t * PI) * hgt + 2.0)
-		var tan := (along + Vector3.UP * cos(t * PI) * hgt * PI).normalized()
-		var n1 := tan.cross(Vector3.UP).normalized()
-		var n2 := n1.cross(tan).normalized()
-		var thick := lerpf(1.6, 3.6, pow(absf(t - 0.5) * 2.0, 2.0))
-		var row: Array = []
-		for k in ring:
-			var ang := TAU * k / ring
-			var rr := thick * rng.randf_range(0.8, 1.2)
-			row.append(c + (n1 * cos(ang) * 1.3 + n2 * sin(ang)) * rr)
-		rows.append(row)
-	for i in segs:
-		for k in ring:
-			var k2 := (k + 1) % ring
-			var p0: Vector3 = rows[i][k]
-			var p1: Vector3 = rows[i][k2]
-			var p2: Vector3 = rows[i + 1][k2]
-			var p3: Vector3 = rows[i + 1][k]
-			st.add_vertex(p0); st.add_vertex(p2); st.add_vertex(p1)
-			st.add_vertex(p0); st.add_vertex(p3); st.add_vertex(p2)
+	var n := 22
+	for i in n + 1:
+		var t := float(i) / n
+		var c := a.lerp(b, t) + Vector3.UP * (sin(t * PI) * hgt + 1.0)
+		var foot := pow(absf(t - 0.5) * 2.0, 3.0)
+		var w := lerpf(2.6, 5.0, foot) * rng.randf_range(0.85, 1.15)
+		var xf := Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(w, w * rng.randf_range(0.8, 1.1), w)), c)
+		Props3D._rock_st(st, rng, 1.0, "block", xf, false)
+		# Feet go down into the sea in a pile.
+		if foot > 0.4:
+			for k in 2:
+				var down := c + Vector3(rng.randf_range(-2, 2), -float(k + 1) * 3.0, rng.randf_range(-2, 2))
+				Props3D._rock_st(st, rng, 1.0, "block", Transform3D(Basis().scaled(Vector3.ONE * w * 1.2), down), false)
 	st.generate_normals()
 	var mesh := st.commit()
 	var mi := MeshInstance3D.new()
@@ -297,17 +293,23 @@ func _arch(a: Vector3, b: Vector3, hgt: float) -> void:
 	cs.shape = mesh.create_trimesh_shape()
 	body.add_child(cs)
 	add_child(body)
-	# Icicles hanging under the span.
-	var ic := SurfaceTool.new()
-	ic.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 14:
-		var t := rng.randf_range(0.2, 0.8)
-		var c := a.lerp(b, t) + Vector3.UP * (sin(t * PI) * hgt + 2.0 - 1.4)
-		Props3D._crystal_st(ic, rng.randf_range(0.2, 0.45), rng.randf_range(1.5, 3.5), Vector3(PI, 0, 0), Transform3D(Basis(), c))
-	var im := MeshInstance3D.new()
-	im.mesh = ic.commit()
-	im.material_override = Props3D.gem_mat(Color(0.7, 0.9, 1.0))
-	add_child(im)
+
+## Low pale snow cloud drifting round the glacier and its masses.
+func _snow_clouds() -> void:
+	var xs: Array = []
+	var S := gen.spire_scale
+	for i in 140:
+		var ang := rng.randf() * TAU
+		var rad := rng.randf_range(35.0, 110.0) * S
+		var o := gen.spire + Vector2.from_angle(ang) * rad
+		var w := rng.randf_range(16.0, 30.0)
+		xs.append(Transform3D(Basis.from_scale(Vector3(w, w * 0.55, 1)), Vector3(o.x, rng.randf_range(26.0, 40.0), o.y)))
+	for ms in gen.spire_massifs:
+		for k in 14:
+			var o: Vector2 = ms[0] + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(6.0, 16.0)
+			var w := rng.randf_range(10.0, 18.0)
+			xs.append(Transform3D(Basis.from_scale(Vector3(w, w * 0.5, 1)), Vector3(o.x, float(ms[2]) * rng.randf_range(0.55, 0.9), o.y)))
+	add_child(cloud_bank(xs, Color(0.95, 0.97, 1.0), Color(0.58, 0.64, 0.74), 0.7))
 
 ## Aurora curtains over the glacier: faint by day, bright at night.
 func _aurora() -> void:
@@ -452,6 +454,12 @@ func _fire(main: Node) -> void:
 		eq.material = emm
 		em.mesh = eq
 		add_child(em)
+	# Lava pools: bubbling, with a glow and bubbles rising and popping.
+	var bub := ShaderMaterial.new()
+	bub.shader = lava.shader
+	bub.set_shader_parameter("bubbles", true)
+	for q in gen.spire_pools:
+		_pool(q[0], q[1], float(q[2]) + 0.35, bub)
 	# The vent's crater holds a lava pool.
 	for ms in gen.spire_massifs:
 		var c: Vector2 = ms[0]
@@ -462,7 +470,7 @@ func _fire(main: Node) -> void:
 		cyl.height = 0.2
 		cyl.radial_segments = 20
 		pool.mesh = cyl
-		pool.material_override = lava
+		pool.material_override = bub
 		pool.position = Vector3(c.x, _y(c) + 0.5, c.y)
 		add_child(pool)
 	var glow := OmniLight3D.new()
@@ -471,3 +479,60 @@ func _fire(main: Node) -> void:
 	glow.light_energy = 2.0
 	glow.position = Vector3(gen.spire.x, 27.0, gen.spire.y)
 	add_child(glow)
+
+func _pool(c: Vector2, r: float, y: float, mat: Material) -> void:
+	var disc := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = r + 0.3
+	cyl.bottom_radius = r + 0.3
+	cyl.height = 0.1
+	cyl.radial_segments = 24
+	disc.mesh = cyl
+	disc.material_override = mat
+	disc.position = Vector3(c.x, y, c.y)
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(disc)
+	# No walking into it.
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var sh := CylinderShape3D.new()
+	sh.radius = r
+	sh.height = 3.0
+	cs.shape = sh
+	body.position = Vector3(c.x, y + 1.0, c.y)
+	body.add_child(cs)
+	add_child(body)
+	var gl := OmniLight3D.new()
+	gl.light_color = Color(1.0, 0.45, 0.12)
+	gl.omni_range = r * 2.5 + 4.0
+	gl.light_energy = 1.5
+	gl.position = Vector3(c.x, y + 2.0, c.y)
+	add_child(gl)
+	# Blobs of lava heaved up and dropping back.
+	var p := CPUParticles3D.new()
+	p.position = Vector3(c.x, y + 0.1, c.y)
+	p.amount = int(4 + r * 2)
+	p.lifetime = 1.2
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = r * 0.8
+	p.direction = Vector3.UP
+	p.spread = 20.0
+	p.initial_velocity_min = 1.5
+	p.initial_velocity_max = 3.5
+	p.gravity = Vector3(0, -6.0, 0)
+	p.scale_amount_min = 0.15
+	p.scale_amount_max = 0.35
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 6
+	sm.rings = 3
+	var bm := StandardMaterial3D.new()
+	bm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.albedo_color = Color(1.0, 0.55, 0.12)
+	sm.material = bm
+	p.mesh = sm
+	add_child(p)
+	# Heat haze: a little smoke off the surface.
+	var sp: Node3D = main_ref._mist3d(Vector3(c.x, y, c.y), Vector2.ZERO, r * 0.6, 3.0)
+	add_child(sp)

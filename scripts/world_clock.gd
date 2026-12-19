@@ -154,7 +154,7 @@ func _process(delta: float) -> void:
 	var elev := sin((f - 0.25) * TAU)
 	var day := clampf(elev * 3.0 + 0.35, 0.0, 1.0)
 	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0)
-	var cloud0: float = {"clear": 0.0, "rain": 0.45, "storm": 0.65, "snow": 0.45, "blizzard": 0.6, "sandstorm": 0.4, "fog": 0.35, "petals": 0.0, "ashfall": 0.45, "leaves": 0.1}.get(weather, 0.0)
+	var cloud0: float = {"clear": 0.0, "cloudy": 0.5, "rain": 0.45, "storm": 0.65, "snow": 0.45, "blizzard": 0.6, "sandstorm": 0.4, "fog": 0.35, "petals": 0.0, "ashfall": 0.45, "leaves": 0.1}.get(weather, 0.0)
 	var cloud := maxf(cloud0, gloom * 0.7)
 	wet = move_toward(wet, 1.0 if weather in ["rain", "storm"] else 0.0, delta * 0.05)
 	fog_amount = move_toward(fog_amount, {"fog": 1.0, "blizzard": 0.7, "sandstorm": 0.6, "ashfall": 0.35}.get(weather, 0.0), delta * 0.05)
@@ -228,7 +228,7 @@ func _here() -> String:
 func _allowed() -> Array:
 	var s := season()
 	var here := _here()
-	var ok := ["clear"]
+	var ok := ["clear", "cloudy"]
 	match here:
 		"desert": ok.append_array(["sandstorm"])
 		"volcano": ok.append_array(["ashfall"])
@@ -249,7 +249,7 @@ func _roll() -> void:
 	var here := _here()
 	var w := {"clear": 3.0 if WorldSettings.val("weather") == "less" else 1.0, "rain": 0.35 * (1.0 - arid * 0.8), "storm": 0.1 * (1.0 - arid * 0.8),
 		"fog": 0.15 if here in ["swamp", "woods", "cold"] else 0.07, "snow": 0.35, "blizzard": 0.12,
-		"sandstorm": 0.35, "ashfall": 0.45, "petals": 0.25, "leaves": 0.3}
+		"sandstorm": 0.35, "ashfall": 0.45, "petals": 0.25, "leaves": 0.3, "cloudy": 0.12 if here == "desert" else 0.4}
 	var total := 0.0
 	for k in ok: total += float(w.get(k, 0.0))
 	var r := rng.randf() * total

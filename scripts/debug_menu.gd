@@ -20,7 +20,7 @@ const LEAD_TEST_SETS := [
 	["X_SCISSOR", "MOONBLAST", "DRAIN_PUNCH", "FLIP_TURN"],
 ]
 const FIELD_MOVES := ["SURF", "FLY", "RIDE", "FLASH", "HEADBUTT", "DIG", "CUT"]
-const WEATHERS := ["natural", "clear", "rain", "storm", "snow", "blizzard", "sandstorm", "fog", "petals", "ashfall", "leaves"]
+const WEATHERS := ["natural", "clear", "cloudy", "rain", "storm", "snow", "blizzard", "sandstorm", "fog", "petals", "ashfall", "leaves"]
 
 var main: Node
 var root: Control

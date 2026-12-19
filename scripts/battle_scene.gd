@@ -284,7 +284,7 @@ func _sky() -> void:
 	if night: top = Color(0.03, 0.05, 0.14); hor = Color(0.1, 0.14, 0.28)
 	if cave: top = Color(0.02, 0.02, 0.03); hor = Color(0.05, 0.05, 0.07)
 	# Weather: clouds dim the sky, fog and dust close in; harsh sun glares.
-	var cloud: float = {"rain": 0.45, "storm": 0.65, "snow": 0.4, "hail": 0.5, "blizzard": 0.6, "sandstorm": 0.35, "fog": 0.35, "ashfall": 0.45}.get(weather, 0.0)
+	var cloud: float = {"cloudy": 0.4, "rain": 0.45, "storm": 0.65, "snow": 0.4, "hail": 0.5, "blizzard": 0.6, "sandstorm": 0.35, "fog": 0.35, "ashfall": 0.45}.get(weather, 0.0)
 	if cave: cloud *= 0.3
 	var grey := Color(0.5, 0.52, 0.56) if not night else Color(0.06, 0.07, 0.1)
 	if weather == "sandstorm": grey = Color(0.82, 0.68, 0.45)
