@@ -1721,6 +1721,35 @@ func _shot_run() -> void:
 			menu.open_tab(int(OS.get_environment("PW3D_MENU")))
 			menu.visible = true
 			for f in 30: await get_tree().process_frame
+			# Swipe check: drag a finger up the list, see it scroll and press nothing.
+			if OS.get_environment("PW3D_SWIPE") != "":
+				var opts: bool = Options.get_value("minimap")
+				var sc := menu.tabs.get_child(menu.tabs.current_tab) as ScrollContainer
+				var before := sc.scroll_vertical
+				var ev := func(ie: InputEvent): Input.parse_input_event(ie); await get_tree().process_frame
+				var at := Vector2(1160, 390)   # on a toggle button
+				var dn := InputEventMouseButton.new()
+				dn.button_index = MOUSE_BUTTON_LEFT; dn.pressed = true; dn.position = at; dn.global_position = at
+				await ev.call(dn)
+				for k in 12:
+					var mv := InputEventMouseMotion.new()
+					at.y -= 25
+					mv.position = at; mv.global_position = at; mv.button_mask = MOUSE_BUTTON_MASK_LEFT; mv.relative = Vector2(0, -25)
+					await ev.call(mv)
+				var up := InputEventMouseButton.new()
+				up.button_index = MOUSE_BUTTON_LEFT; up.pressed = false; up.position = at; up.global_position = at
+				await ev.call(up)
+				for f in 5: await get_tree().process_frame
+				print("SWIPE scroll ", before, " -> ", sc.scroll_vertical, " toggled ", Options.get_value("minimap") != opts)
+				# A plain tap still works (on Minimap's button, wherever it is now).
+				var tap := Vector2(1160, 390 - sc.scroll_vertical)
+				var was: bool = Options.get_value("minimap")
+				for pr in [true, false]:
+					var tb := InputEventMouseButton.new()
+					tb.button_index = MOUSE_BUTTON_LEFT; tb.pressed = pr; tb.position = tap; tb.global_position = tap
+					await ev.call(tb)
+				for f in 5: await get_tree().process_frame
+				print("TAP toggled ", Options.get_value("minimap") != was)
 		# A battle on the spot (battle screen checks): PW3D_BATTLE = species.
 		if OS.get_environment("PW3D_BATTLE") != "":
 			if OS.get_environment("PW3D_TIME") != "": clock.time = float(OS.get_environment("PW3D_TIME"))

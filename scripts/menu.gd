@@ -26,6 +26,52 @@ var pending_item := ""      # item waiting for a Pokémon to use it on
 var seen := {}
 var bag_pocket := 4         # Bag: which pocket is open
 var caught := {}
+# Swipe to scroll: finger down at drag_from (scroll at drag_top); past the
+# dead zone it scrolls and the tap under the finger is called off.
+var drag_from := Vector2.INF
+var drag_top := 0
+var dragging := false
+const DRAG_DEAD := 14.0
+
+func _input(e: InputEvent) -> void:
+	if not is_open or not (e is InputEventMouseButton or e is InputEventMouseMotion): return
+	if (e as InputEventMouse).position.x < -9000.0: return   # our own let-go
+	var sc := tabs.get_child(tabs.current_tab) as ScrollContainer
+	if sc == null: return
+	var le := sc.make_input_local(e) as InputEventMouse
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+		if e.pressed:
+			dragging = false
+			drag_from = le.position if Rect2(Vector2.ZERO, sc.size).has_point(le.position) else Vector2.INF
+			drag_top = sc.scroll_vertical
+		else:
+			if dragging:
+				get_viewport().set_input_as_handled()
+			drag_from = Vector2.INF
+			dragging = false
+		return
+	if e is InputEventMouseMotion and drag_from != Vector2.INF and (e.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		var dy: float = le.position.y - drag_from.y
+		if not dragging and absf(dy) > DRAG_DEAD:
+			dragging = true
+			# Let go of the button under the finger without pressing it: the
+			# finger "leaves" it first, then lifts.
+			var away := InputEventMouseMotion.new()
+			away.position = Vector2(-9999, -9999)
+			away.global_position = away.position
+			away.button_mask = MOUSE_BUTTON_MASK_LEFT
+			Input.parse_input_event(away)
+			var up := InputEventMouseButton.new()
+			up.button_index = MOUSE_BUTTON_LEFT
+			up.pressed = false
+			up.position = Vector2(-9999, -9999)
+			up.global_position = up.position
+			Input.parse_input_event(up)
+			drag_from.y += signf(dy) * DRAG_DEAD
+			dy = le.position.y - drag_from.y
+		if dragging:
+			sc.scroll_vertical = drag_top - int(dy)
+			get_viewport().set_input_as_handled()
 
 func setup(m: Node) -> void:
 	main = m

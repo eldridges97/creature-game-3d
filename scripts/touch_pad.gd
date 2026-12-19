@@ -1,13 +1,13 @@
 class_name TouchPad
 extends Control
-## The 2D build's on-screen gamepad (same art and layout): stick and D-pad
-## move, A acts, B closes, X runs, Y Pokédex, Start menu, Select map,
+## The 2D build's on-screen gamepad (same art and layout, no D-pad): stick
+## moves, A acts, B closes, X runs, Y Pokédex, Start menu, Select map,
 ## LB/RB zoom out/in, LT field moves, RT bag. Each finger belongs to one
 ## control, so moving while pressing A never zooms.
 
 const DESIGN := Vector2(320, 180)
 const LAYOUT := {
-	"LeftStick": Rect2(40, 80, 40, 40), "DPad": Rect2(88, 127, 36, 36),
+	"LeftStick": Rect2(40, 80, 40, 40),
 	"X": Rect2(253, 76, 24, 24), "Y": Rect2(229, 100, 24, 24),
 	"A": Rect2(277, 100, 24, 24), "B": Rect2(253, 124, 24, 24),
 	"L1": Rect2(42, 33, 24, 18), "L2": Rect2(25, 55, 18, 24),
